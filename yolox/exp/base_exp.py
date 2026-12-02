@@ -4,13 +4,12 @@
 import ast
 import pprint
 from abc import ABCMeta, abstractmethod
-from typing import Dict, List, Tuple
-from tabulate import tabulate
+from typing import Dict
 
 import torch
 from torch.nn import Module
 
-from yolox.utils import LRScheduler
+from yolox.utils import LRScheduler, format_table
 
 
 class BaseExp(metaclass=ABCMeta):
@@ -62,9 +61,11 @@ class BaseExp(metaclass=ABCMeta):
             for k, v in vars(self).items()
             if not k.startswith("_")
         ]
-        return tabulate(exp_table, headers=table_header, tablefmt="fancy_grid")
+        return format_table(exp_table, headers=table_header, tablefmt="fancy_grid")
 
     def merge(self, cfg_list):
+        if not cfg_list:
+            return
         assert len(cfg_list) % 2 == 0, f"length must be even, check value here: {cfg_list}"
         for k, v in zip(cfg_list[0::2], cfg_list[1::2]):
             # only update value with same key
@@ -73,7 +74,7 @@ class BaseExp(metaclass=ABCMeta):
                 src_type = type(src_value)
 
                 # pre-process input if source type is list or tuple
-                if isinstance(src_value, (List, Tuple)):
+                if isinstance(src_value, (list, tuple)):
                     v = v.strip("[]()")
                     v = [t.strip() for t in v.split(",")]
 
@@ -83,8 +84,17 @@ class BaseExp(metaclass=ABCMeta):
                         v = [src_item_type(t) for t in v]
 
                 if src_value is not None and src_type != type(v):
-                    try:
-                        v = src_type(v)
-                    except Exception:
-                        v = ast.literal_eval(v)
+                    if src_type is bool and isinstance(v, str):
+                        lower = v.strip().lower()
+                        if lower in ("true", "1", "yes"):
+                            v = True
+                        elif lower in ("false", "0", "no"):
+                            v = False
+                        else:
+                            v = ast.literal_eval(v)
+                    else:
+                        try:
+                            v = src_type(v)
+                        except Exception:
+                            v = ast.literal_eval(v)
                 setattr(self, k, v)

@@ -9,9 +9,13 @@ import random
 from abc import ABCMeta, abstractmethod
 from functools import partial, wraps
 from multiprocessing.pool import ThreadPool
-import psutil
 from loguru import logger
 from tqdm import tqdm
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 import numpy as np
 
@@ -200,20 +204,26 @@ class CacheDataset(Dataset, metaclass=ABCMeta):
                 "data_dir, cache_name and path_filename must be specified if cache_type is disk"
             self.path_filename = path_filename
 
-        mem = psutil.virtual_memory()
         mem_required = self.cal_cache_occupy(num_imgs)
         gb = 1 << 30
 
         if self.cache_type == "ram":
-            if mem_required > mem.available:
-                self.cache = False
-            else:
+            if psutil is None:
                 logger.info(
-                    f"{mem_required / gb:.1f}GB RAM required, "
-                    f"{mem.available / gb:.1f}/{mem.total / gb:.1f}GB RAM available, "
-                    f"Since the first thing we do is cache, "
-                    f"there is no guarantee that the remaining memory space is sufficient"
+                    f"{mem_required / gb:.1f}GB RAM required (psutil not installed; "
+                    f"skipping available RAM check)."
                 )
+            else:
+                mem = psutil.virtual_memory()
+                if mem_required > mem.available:
+                    self.cache = False
+                else:
+                    logger.info(
+                        f"{mem_required / gb:.1f}GB RAM required, "
+                        f"{mem.available / gb:.1f}/{mem.total / gb:.1f}GB RAM available, "
+                        f"Since the first thing we do is cache, "
+                        f"there is no guarantee that the remaining memory space is sufficient"
+                    )
 
         if self.cache and self.imgs is None:
             if self.cache_type == 'ram':

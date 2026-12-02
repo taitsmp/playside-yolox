@@ -39,13 +39,13 @@ _LOCAL_PROCESS_GROUP = None
 
 
 def get_num_devices():
-    gpu_list = os.getenv('CUDA_VISIBLE_DEVICES', None)
+    gpu_list = os.getenv("CUDA_VISIBLE_DEVICES", None)
     if gpu_list is not None:
-        return len(gpu_list.split(','))
-    else:
-        devices_list_info = os.popen("nvidia-smi -L")
-        devices_list_info = devices_list_info.read().strip().split("\n")
-        return len(devices_list_info)
+        gpu_list = gpu_list.strip()
+        if not gpu_list:
+            return 0
+        return len([g for g in gpu_list.split(",") if g.strip()])
+    return torch.cuda.device_count()
 
 
 @contextmanager
@@ -157,8 +157,7 @@ def _serialize_to_tensor(data, group):
                 get_rank(), len(buffer) / (1024 ** 3), device
             )
         )
-    storage = torch.ByteStorage.from_buffer(buffer)
-    tensor = torch.ByteTensor(storage).to(device=device)
+    tensor = torch.frombuffer(bytearray(buffer), dtype=torch.uint8).to(device=device)
     return tensor
 
 

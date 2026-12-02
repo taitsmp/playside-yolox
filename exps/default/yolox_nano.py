@@ -36,6 +36,7 @@ class Exp(MyExp):
             backbone = YOLOPAFPN(
                 self.depth, self.width, in_channels=in_channels,
                 act=self.act, depthwise=True,
+                grad_checkpoint=getattr(self, "grad_checkpoint", False),
             )
             head = YOLOXHead(
                 self.num_classes, self.width, in_channels=in_channels,

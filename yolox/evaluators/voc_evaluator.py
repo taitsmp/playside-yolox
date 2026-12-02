@@ -57,8 +57,13 @@ class VOCEvaluator:
             summary (sr): summary info of evaluation.
         """
         # TODO half to amp_test
-        tensor_type = torch.cuda.HalfTensor if half else torch.cuda.FloatTensor
         model = model.eval()
+        first_param = next(model.parameters(), None)
+        if first_param is not None:
+            device = first_param.device
+        else:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        dtype = torch.float16 if half else torch.float32
         if half:
             model = model.half()
         ids = []
@@ -71,17 +76,18 @@ class VOCEvaluator:
 
         if trt_file is not None:
             from torch2trt import TRTModule
+            from yolox.utils import torch_load
 
             model_trt = TRTModule()
-            model_trt.load_state_dict(torch.load(trt_file))
+            model_trt.load_state_dict(torch_load(trt_file))
 
-            x = torch.ones(1, 3, test_size[0], test_size[1]).cuda()
+            x = torch.ones(1, 3, test_size[0], test_size[1], device=device)
             model(x)
             model = model_trt
 
         for cur_iter, (imgs, _, info_imgs, ids) in enumerate(progress_bar(self.dataloader)):
             with torch.no_grad():
-                imgs = imgs.type(tensor_type)
+                imgs = imgs.to(device=device, dtype=dtype)
 
                 # skip the last iters since batchsize might be not enough for batch inference
                 is_time_record = cur_iter < len(self.dataloader) - 1
@@ -105,7 +111,9 @@ class VOCEvaluator:
 
             data_list.update(self.convert_to_voc_format(outputs, info_imgs, ids))
 
-        statistics = torch.cuda.FloatTensor([inference_time, nms_time, n_samples])
+        statistics = torch.tensor(
+            [inference_time, nms_time, n_samples], dtype=torch.float32, device=device
+        )
         if distributed:
             data_list = gather(data_list, dst=0)
             data_list = ChainMap(*data_list)

@@ -20,7 +20,8 @@ from yolox.utils import (
     fuse_model,
     get_local_rank,
     get_model_info,
-    setup_logger
+    setup_logger,
+    torch_load,
 )
 
 
@@ -153,8 +154,12 @@ def main(exp, args, num_gpu):
     evaluator.per_class_AP = True
     evaluator.per_class_AR = True
 
-    torch.cuda.set_device(rank)
-    model.cuda(rank)
+    if torch.cuda.is_available():
+        torch.cuda.set_device(rank)
+        model.cuda(rank)
+        loc = "cuda:{}".format(rank)
+    else:
+        loc = "cpu"
     model.eval()
 
     if not args.speed and not args.trt:
@@ -163,8 +168,7 @@ def main(exp, args, num_gpu):
         else:
             ckpt_file = args.ckpt
         logger.info("loading checkpoint from {}".format(ckpt_file))
-        loc = "cuda:{}".format(rank)
-        ckpt = torch.load(ckpt_file, map_location=loc)
+        ckpt = torch_load(ckpt_file, map_location=loc)
         model.load_state_dict(ckpt["model"])
         logger.info("loaded checkpoint done.")
 

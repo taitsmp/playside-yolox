@@ -46,6 +46,9 @@ class StreamToLoguru:
         self.linebuf = ""
         self.caller_names = caller_names
 
+    def _stream(self):
+        return sys.__stdout__ if sys.__stdout__ is not None else sys.stdout
+
     def write(self, buf):
         full_name = get_caller_name(depth=1)
         module_name = full_name.rsplit(".", maxsplit=-1)[0]
@@ -54,11 +57,16 @@ class StreamToLoguru:
                 # use caller level log
                 logger.opt(depth=2).log(self.level, line.rstrip())
         else:
-            sys.__stdout__.write(buf)
+            stream = self._stream()
+            if stream is not None and stream is not self:
+                stream.write(buf)
 
     def flush(self):
         # flush is related with CPR(cursor position report) in terminal
-        return sys.__stdout__.flush()
+        stream = self._stream()
+        if stream is not None and stream is not self:
+            return stream.flush()
+        return None
 
     def isatty(self):
         # when using colab, jax is installed by default and issue like
@@ -66,11 +74,23 @@ class StreamToLoguru:
         # due to missing attribute like`isatty`.
         # For more details, checked the following link:
         # https://github.com/google/jax/blob/10720258ea7fb5bde997dfa2f3f71135ab7a6733/jax/_src/pretty_printer.py#L54  # noqa
-        return sys.__stdout__.isatty()
+        stream = self._stream()
+        if stream is not None and stream is not self:
+            return stream.isatty()
+        return False
 
     def fileno(self):
         # To solve the issue when using debug tools like pdb
-        return sys.__stdout__.fileno()
+        stream = self._stream()
+        if stream is not None and stream is not self:
+            return stream.fileno()
+        raise OSError("Stream has no file descriptor")
+
+    def __getattr__(self, name):
+        stream = self._stream()
+        if stream is not None and stream is not self:
+            return getattr(stream, name)
+        raise AttributeError(name)
 
 
 def redirect_sys_output(log_level="INFO"):

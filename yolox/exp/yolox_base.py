@@ -82,6 +82,12 @@ class Exp(BaseExp):
         self.no_aug_epochs = 15
         # apply EMA during training
         self.ema = True
+        # AMP dtype when mixed precision is enabled: "fp16" or "bf16"
+        self.amp_dtype = "fp16"
+        # gradient accumulation micro-batches per optimizer step
+        self.grad_accumulate = 1
+        # activation checkpointing in backbone & PAFPN to reduce VRAM
+        self.grad_checkpoint = False
 
         # weight decay of optimizer
         self.weight_decay = 5e-4
@@ -119,7 +125,13 @@ class Exp(BaseExp):
 
         if getattr(self, "model", None) is None:
             in_channels = [256, 512, 1024]
-            backbone = YOLOPAFPN(self.depth, self.width, in_channels=in_channels, act=self.act)
+            backbone = YOLOPAFPN(
+                self.depth,
+                self.width,
+                in_channels=in_channels,
+                act=self.act,
+                grad_checkpoint=getattr(self, "grad_checkpoint", False),
+            )
             head = YOLOXHead(self.num_classes, self.width, in_channels=in_channels, act=self.act)
             self.model = YOLOX(backbone, head)
 
@@ -210,7 +222,10 @@ class Exp(BaseExp):
             mosaic=not no_aug,
         )
 
-        dataloader_kwargs = {"num_workers": self.data_num_workers, "pin_memory": True}
+        dataloader_kwargs = {
+            "num_workers": self.data_num_workers,
+            "pin_memory": torch.cuda.is_available(),
+        }
         dataloader_kwargs["batch_sampler"] = batch_sampler
 
         # Make sure each process has different random seed, especially for 'fork' method.
@@ -222,7 +237,8 @@ class Exp(BaseExp):
         return train_loader
 
     def random_resize(self, data_loader, epoch, rank, is_distributed):
-        tensor = torch.LongTensor(2).cuda()
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        tensor = torch.zeros(2, dtype=torch.long, device=device)
 
         if rank == 0:
             size_factor = self.input_size[1] * 1.0 / self.input_size[0]
@@ -322,7 +338,7 @@ class Exp(BaseExp):
 
         dataloader_kwargs = {
             "num_workers": self.data_num_workers,
-            "pin_memory": True,
+            "pin_memory": torch.cuda.is_available(),
             "sampler": sampler,
         }
         dataloader_kwargs["batch_size"] = batch_size

@@ -5,7 +5,11 @@ import functools
 import os
 import time
 from collections import defaultdict, deque
-import psutil
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 import numpy as np
 
@@ -49,6 +53,8 @@ def gpu_mem_usage():
     """
     Compute the GPU memory usage for the current device (MB).
     """
+    if not torch.cuda.is_available():
+        return 0.0
     mem_usage_bytes = torch.cuda.max_memory_allocated()
     return mem_usage_bytes / (1024 * 1024)
 
@@ -57,6 +63,8 @@ def mem_usage():
     """
     Compute the memory usage for the current machine (GB).
     """
+    if psutil is None:
+        return 0.0
     gb = 1 << 30
     mem = psutil.virtual_memory()
     return mem.used / gb
@@ -130,6 +138,8 @@ class MeterBuffer(defaultdict):
         for k, v in values.items():
             if isinstance(v, torch.Tensor):
                 v = v.detach()
+                if v.numel() == 1:
+                    v = v.item()
             self[k].update(v)
 
     def clear_meters(self):

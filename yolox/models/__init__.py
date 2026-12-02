@@ -3,6 +3,7 @@
 # Copyright (c) Megvii Inc. All rights reserved.
 
 from .build import *
+from .checkpoint_utils import checkpoint_preserve_bn, set_grad_checkpoint
 from .darknet import CSPDarknet, Darknet
 from .losses import IOUloss
 from .yolo_fpn import YOLOFPN

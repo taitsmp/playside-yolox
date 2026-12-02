@@ -11,7 +11,7 @@ from torch import nn
 
 from yolox.exp import get_exp
 from yolox.models.network_blocks import SiLU
-from yolox.utils import replace_module
+from yolox.utils import replace_module, torch_load
 
 
 def make_parser():
@@ -76,7 +76,7 @@ def main():
         ckpt_file = args.ckpt
 
     # load the model state dict
-    ckpt = torch.load(ckpt_file, map_location="cpu")
+    ckpt = torch_load(ckpt_file, map_location="cpu")
 
     model.eval()
     if "model" in ckpt:
@@ -88,7 +88,7 @@ def main():
     logger.info("loading checkpoint done.")
     dummy_input = torch.randn(args.batch_size, 3, exp.test_size[0], exp.test_size[1])
 
-    torch.onnx._export(
+    torch.onnx.export(
         model,
         dummy_input,
         args.output_name,
@@ -101,15 +101,20 @@ def main():
     logger.info("generated onnx model named {}".format(args.output_name))
 
     if not args.no_onnxsim:
-        import onnx
-        from onnxsim import simplify
-
-        # use onnx-simplifier to reduce reduent model.
-        onnx_model = onnx.load(args.output_name)
-        model_simp, check = simplify(onnx_model)
-        assert check, "Simplified ONNX model could not be validated"
-        onnx.save(model_simp, args.output_name)
-        logger.info("generated simplified onnx model named {}".format(args.output_name))
+        try:
+            import onnx
+            from onnxsim import simplify
+        except ImportError:
+            logger.warning(
+                "onnx or onnxsim is not installed; skipping ONNX graph simplification."
+            )
+        else:
+            # use onnx-simplifier to reduce redundant nodes.
+            onnx_model = onnx.load(args.output_name)
+            model_simp, check = simplify(onnx_model)
+            assert check, "Simplified ONNX model could not be validated"
+            onnx.save(model_simp, args.output_name)
+            logger.info("generated simplified onnx model named {}".format(args.output_name))
 
 
 if __name__ == "__main__":

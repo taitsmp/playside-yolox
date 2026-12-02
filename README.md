@@ -1,4 +1,32 @@
 <div align="center"><img src="assets/logo.png" width="350"></div>
+
+## Playside Modernized Fork (`playside-yolox`)
+
+This is Playside's modernized Apache-2.0 fork of `Megvii-BaseDetection/YOLOX`:
+
+- **Modern Python & PyTorch:** Installs cleanly via PEP 621 `pyproject.toml` on Python 3.10–3.13, PyTorch 2.x, and NumPy 2.x with **zero `--no-deps`** and **zero C++ / Cython compile**.
+- **100% Weight-Key Compatible:** Official Megvii checkpoints (`yolox_s.pth`, `yolox_m.pth`, `yolox_nano.pth`, etc.) and existing Playside checkpoints load with `model.load_state_dict(..., strict=True)`.
+- **100% Drop-In `yolox` API:** Preserves package name `yolox` and all entry points (`yolox.exp`, `yolox.tools.train`, `yolox.tools.eval`, `yolox.core.launch`, `yolox.core.trainer.Trainer`, `yolox.data`, `yolox.utils`).
+- **24 GB VRAM / Colab Training Features:**
+  - `bf16` / `fp16` AMP (`--amp-dtype bf16|fp16`, `exp.amp_dtype`) with automatic `GradScaler` disable under `bf16`.
+  - Gradient accumulation (`--accumulate N`, `exp.grad_accumulate`) with exact remainder flush and DDP `no_sync()`.
+  - Activation checkpointing (`--grad-checkpoint`, `exp.grad_checkpoint`) preserving BatchNorm running statistics identically.
+- **CoreML / Apple Neural Engine Export:** `yolox.utils.export_coreml` and `python -m yolox.tools.export_coreml` export FP16 `.mlpackage` ML Programs with documented `[0, 255]` BGR / optional `[0, 1]` RGB input contracts.
+
+```bash
+# Install cleanly on Colab / Linux / macOS (no --no-deps, no C++ compile)
+pip install git+https://github.com/taitsmp/playside-yolox.git
+
+# Train with bf16 + gradient accumulation + activation checkpointing
+python -m yolox.tools.train -f exp.py -b 16 --amp-dtype bf16 --accumulate 4 --grad-checkpoint
+
+# Export to CoreML / ANE (.mlpackage)
+pip install "playside-yolox[coreml] @ git+https://github.com/taitsmp/playside-yolox.git"
+python -m yolox.tools.export_coreml -n yolox-s -c yolox_s.pth --output-name yolox_s.mlpackage
+```
+
+---
+
 <img src="assets/demo.png" >
 
 ## Introduction

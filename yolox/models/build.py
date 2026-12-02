@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding:utf-8 -*-
 
+import inspect
+
 import torch
 from torch import nn
 from torch.hub import load_state_dict_from_url
+
+from yolox.utils import torch_load
 
 __all__ = [
     "create_yolox_model",
@@ -61,7 +65,10 @@ def create_yolox_model(name: str, pretrained: bool = True, num_classes: int = 80
         yolox_model = exp.get_model()
         if pretrained and num_classes == 80:
             weights_url = _CKPT_FULL_PATH[name]
-            ckpt = load_state_dict_from_url(weights_url, map_location="cpu")
+            url_kwargs = {"map_location": "cpu"}
+            if "weights_only" in inspect.signature(load_state_dict_from_url).parameters:
+                url_kwargs["weights_only"] = False
+            ckpt = load_state_dict_from_url(weights_url, **url_kwargs)
             if "model" in ckpt:
                 ckpt = ckpt["model"]
             yolox_model.load_state_dict(ckpt)
@@ -70,7 +77,7 @@ def create_yolox_model(name: str, pretrained: bool = True, num_classes: int = 80
         exp: Exp = get_exp(exp_file=exp_path)
         yolox_model = exp.get_model()
         if ckpt_path:
-            ckpt = torch.load(ckpt_path, map_location="cpu")
+            ckpt = torch_load(ckpt_path, map_location="cpu")
             if "model" in ckpt:
                 ckpt = ckpt["model"]
             yolox_model.load_state_dict(ckpt)

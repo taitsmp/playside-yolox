@@ -4,7 +4,8 @@
 from .allreduce_norm import *
 from .boxes import *
 from .checkpoint import load_ckpt, save_checkpoint
-from .compat import meshgrid
+from .compat import amp_autocast, format_table, make_grad_scaler, meshgrid, torch_load
+from .coreml_export import export_coreml
 from .demo_utils import *
 from .dist import *
 from .ema import *

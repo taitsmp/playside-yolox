@@ -17,7 +17,7 @@ if _EXP_PATH.is_dir():
     class _ExpFinder(abc.MetaPathFinder):
         
         def find_spec(self, name, path, target=None):
-            if not name.startswith("yolox.exp.default"):
+            if not name.startswith("yolox.exp.default."):
                 return
             project_name = name.split(".")[-1] + ".py"
             target_file = _EXP_PATH / project_name

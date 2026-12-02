@@ -1,0 +1,84 @@
+[build-system]
+requires = ["setuptools>=77.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "playside-yolox"
+dynamic = ["version"]
+description = "Modernized Apache-2.0 YOLOX fork for PyTorch 2.x, Python 3.10-3.13, NumPy 2.x, Colab, and CoreML/ANE"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+    {name = "Megvii BaseDet Team"},
+    {name = "Playside"},
+]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+    "torch>=2.0",
+    "torchvision>=0.15",
+    "numpy>=1.24",
+    "opencv-python-headless>=4.8",
+    "loguru>=0.6",
+    "tqdm>=4.60",
+    "pycocotools>=2.0",
+    "Pillow>=10.0",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+onnx = [
+    "onnx>=1.14",
+    "onnxruntime>=1.16",
+]
+coreml = [
+    "coremltools>=7.0",
+    "numpy<2.3",
+]
+logging = [
+    "tensorboard>=2.14",
+    "tabulate>=0.9",
+    "psutil>=5.9",
+]
+dev = [
+    "pytest>=7.0",
+]
+
+[project.urls]
+Source = "https://github.com/taitsmp/playside-yolox"
+Upstream = "https://github.com/Megvii-BaseDetection/YOLOX"
+
+[tool.setuptools]
+include-package-data = false
+packages = [
+    "yolox",
+    "yolox.core",
+    "yolox.data",
+    "yolox.data.datasets",
+    "yolox.evaluators",
+    "yolox.exp",
+    "yolox.exp.default",
+    "yolox.layers",
+    "yolox.models",
+    "yolox.tools",
+    "yolox.utils",
+]
+
+[tool.setuptools.dynamic]
+version = {attr = "yolox.__version__"}
+
+[tool.setuptools.package-dir]
+"" = "."
+"yolox.tools" = "tools"
+"yolox.exp.default" = "exps/default"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

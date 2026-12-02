@@ -66,6 +66,28 @@ def make_parser():
         help="Adopting mix precision training.",
     )
     parser.add_argument(
+        "--amp-dtype",
+        dest="amp_dtype",
+        type=str,
+        default=None,
+        choices=["fp16", "bf16"],
+        help="AMP dtype ('fp16' or 'bf16'). Setting this flag enables mixed precision.",
+    )
+    parser.add_argument(
+        "--accumulate",
+        dest="accumulate",
+        type=int,
+        default=None,
+        help="Gradient accumulation micro-batches per optimizer step (overrides exp.grad_accumulate).",
+    )
+    parser.add_argument(
+        "--grad-checkpoint",
+        dest="grad_checkpoint",
+        default=False,
+        action="store_true",
+        help="Enable activation checkpointing in backbone and PAFPN to reduce VRAM.",
+    )
+    parser.add_argument(
         "--cache",
         type=str,
         nargs="?",
@@ -85,8 +107,8 @@ def make_parser():
         "--logger",
         type=str,
         help="Logger to be used for metrics. \
-                Implemented loggers include `tensorboard`, `mlflow` and `wandb`.",
-        default="tensorboard"
+                Implemented loggers include `tensorboard`, `mlflow`, `wandb`, and `none`.",
+        default="tensorboard",
     )
     parser.add_argument(
         "opts",
