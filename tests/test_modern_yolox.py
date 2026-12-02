@@ -320,6 +320,23 @@ def test_torch_load_handles_legacy_numpy_scalar_metadata(tmp_path):
     assert float(loaded_np1["curr_ap"]) == pytest.approx(0.412, rel=1e-5)
     fresh.get_model().load_state_dict(loaded_np1["model"], strict=True)
 
+    # Caller's pre-registered safe_globals must remain intact after torch_load
+    if hasattr(torch.serialization, "add_safe_globals") and hasattr(
+        torch.serialization, "get_safe_globals"
+    ):
+        before = list(torch.serialization.get_safe_globals())
+        torch.serialization.add_safe_globals([np.dtype])
+        try:
+            _ = torch_load(str(ckpt_path), map_location="cpu")
+            assert np.dtype in torch.serialization.get_safe_globals()
+        finally:
+            if np.dtype not in before and hasattr(
+                torch.serialization, "clear_safe_globals"
+            ):
+                torch.serialization.clear_safe_globals()
+                if before:
+                    torch.serialization.add_safe_globals(before)
+
 
 def test_trainer_rejects_cpu_fp16(tmp_path, monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)

@@ -116,11 +116,10 @@ def main():
 
     if not args.no_onnxsim:
         try:
-            import onnx
             from onnxsim import simplify
         except ImportError:
             logger.warning(
-                "onnx or onnxsim is not installed; skipping ONNX graph simplification."
+                "onnxsim is not installed; skipping ONNX graph simplification."
             )
         else:
             # use onnx-simplifier to reduce redundant nodes.

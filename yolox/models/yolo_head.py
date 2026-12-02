@@ -369,9 +369,9 @@ class YOLOXHead(nn.Module):
                         raise  # RuntimeError might not caused by CUDA OOM
 
                     logger.error(
-                        "OOM RuntimeError is raised due to the huge memory cost during label assignment. \
-                           CPU mode is applied in this batch. If you want to avoid this issue, \
-                           try to reduce the batch size or image size."
+                        "OOM RuntimeError is raised due to the huge memory cost during label "
+                        "assignment. CPU mode is applied in this batch. If you want to avoid "
+                        "this issue, try to reduce the batch size or image size."
                     )
                     torch.cuda.empty_cache()
                     (

@@ -69,23 +69,37 @@ def meshgrid(*tensors):
         return torch.meshgrid(*tensors)
 
 
+def _unregistered_legacy_safe_globals():
+    """Return legacy safe globals not already registered in PyTorch's allowlist."""
+    if not hasattr(torch.serialization, "get_safe_globals"):
+        return _LEGACY_SAFE_GLOBALS
+    existing = set(torch.serialization.get_safe_globals())
+    return [g for g in _LEGACY_SAFE_GLOBALS if g not in existing]
+
+
 def torch_load(f, map_location=None, weights_only=True, **kwargs):
     """PyTorch 2.x checkpoint loader defaulting to ``weights_only=True``.
 
     Allows PyTorch's safe tensor/container types plus NumPy scalar metadata
     saved in legacy YOLOX checkpoints (e.g. ``best_ap`` / ``curr_ap`` from
-    COCOeval). Pass ``weights_only=False`` explicitly only for other trusted
-    legacy checkpoints.
+    COCOeval) without removing any globals already registered by the caller.
+    Pass ``weights_only=False`` explicitly only for other trusted legacy
+    checkpoints.
     """
     if _TORCH_LOAD_SUPPORTS_WEIGHTS_ONLY:
         kwargs["weights_only"] = weights_only
-    safe_ctx = (
-        torch.serialization.safe_globals(_LEGACY_SAFE_GLOBALS)
+    extra_globals = (
+        _unregistered_legacy_safe_globals()
         if (
             _TORCH_LOAD_SUPPORTS_WEIGHTS_ONLY
             and weights_only
             and hasattr(torch.serialization, "safe_globals")
         )
+        else []
+    )
+    safe_ctx = (
+        torch.serialization.safe_globals(extra_globals)
+        if extra_globals
         else contextlib.nullcontext()
     )
     with safe_ctx:
