@@ -288,10 +288,13 @@ class Trainer:
 
         effective_accum = min(self.grad_accumulate, max(1, self.max_iter))
         effective_batch_size = self.args.batch_size * effective_accum
-        if not self.args.resume and self.exp.warmup_epochs <= 0:
-            init_lr = self.exp.basic_lr_per_img * effective_batch_size
+        if (
+            effective_accum > 1
+            and not self.args.resume
+            and self.exp.warmup_epochs <= 0
+        ):
             for param_group in self.optimizer.param_groups:
-                param_group["lr"] = init_lr
+                param_group["lr"] *= effective_accum
         self._current_lr = self.optimizer.param_groups[0]["lr"]
 
         self.lr_scheduler = self.exp.get_lr_scheduler(

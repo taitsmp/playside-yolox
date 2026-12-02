@@ -27,6 +27,11 @@ _AMP_GRAD_SCALER_HAS_DEVICE = (
 def _legacy_numpy_scalar_safe_globals():
     """Minimal safe globals allowlist for legacy YOLOX checkpoints that stored np.float64 APs."""
     allowed = [np.dtype]
+    for name in ("float64", "float32", "int64", "int32"):
+        dtype_cls = type(np.dtype(name))
+        if dtype_cls not in allowed:
+            allowed.append(dtype_cls)
+
     scalar_fn = None
     for mod_path in ("_core.multiarray", "core.multiarray"):
         mod = np
@@ -38,16 +43,11 @@ def _legacy_numpy_scalar_safe_globals():
             scalar_fn = getattr(mod, "scalar")
             break
     if scalar_fn is not None:
-        # Register both NumPy 1.x ("numpy.core...") and NumPy 2.x ("numpy._core...") names.
         allowed.append(scalar_fn)
-        allowed.append((scalar_fn, "numpy.core.multiarray.scalar"))
-        allowed.append((scalar_fn, "numpy._core.multiarray.scalar"))
-    np_dtypes = getattr(np, "dtypes", None)
-    if np_dtypes is not None:
-        for dtype_cls_name in ("Float64DType", "Float32DType", "Int64DType", "Int32DType"):
-            cls = getattr(np_dtypes, dtype_cls_name, None)
-            if cls is not None:
-                allowed.append(cls)
+        # Tuple (callable, qualified_name) aliases require PyTorch >= 2.6.
+        if _TORCH_VER >= [2, 6]:
+            allowed.append((scalar_fn, "numpy.core.multiarray.scalar"))
+            allowed.append((scalar_fn, "numpy._core.multiarray.scalar"))
     return allowed
 
 

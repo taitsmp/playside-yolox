@@ -672,8 +672,9 @@ def test_grad_accumulate_equivalence_and_remainder_flush(tmp_path):
     assert trainer._accum_count == 0
 
 
-def test_trainer_end_to_end_bf16_accum_grad_checkpoint_smoke(tmp_path):
+def test_trainer_end_to_end_bf16_accum_grad_checkpoint_smoke(tmp_path, monkeypatch):
     """End-to-end 1-epoch synthetic training smoke with bf16 + accumulate=2 + grad_checkpoint."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     dataset_root = _create_synthetic_coco_dir(tmp_path / "coco", num_images=4, img_hw=(128, 128))
 
     class _SmokeExp(Exp):

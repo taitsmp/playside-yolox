@@ -169,8 +169,10 @@ def export_coreml(
     ct_units = unit_map[unit_key]
 
     from yolox.models import set_grad_checkpoint
+    from yolox.utils.ema import is_parallel
 
-    export_model = _copy_model_to_cpu_fp32(model)
+    base_model = model.module if is_parallel(model) else model
+    export_model = _copy_model_to_cpu_fp32(base_model)
     set_grad_checkpoint(export_model, False)
     if fuse:
         export_model = fuse_model(export_model)

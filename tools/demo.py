@@ -192,6 +192,7 @@ def image_demo(predictor, vis_folder, path, current_time, save_result):
     else:
         files = [path]
     files.sort()
+    gui_available = not save_result
     for image_name in files:
         outputs, img_info = predictor.inference(image_name)
         result_image = predictor.visual(outputs[0], img_info, predictor.confthre)
@@ -203,15 +204,17 @@ def image_demo(predictor, vis_folder, path, current_time, save_result):
             save_file_name = os.path.join(save_folder, os.path.basename(image_name))
             logger.info("Saving detection result in {}".format(save_file_name))
             cv2.imwrite(save_file_name, result_image)
-        else:
+        elif gui_available:
             try:
                 ch = cv2.waitKey(0)
             except cv2.error:
                 logger.warning(
                     "OpenCV GUI backend is unavailable (headless build). "
-                    "Pass --save_result to write outputs or install opencv-python for display."
+                    "Continuing without interactive display; pass --save_result to write "
+                    "outputs or install opencv-python for display."
                 )
-                break
+                gui_available = False
+                continue
             if ch == 27 or ch == ord("q") or ch == ord("Q"):
                 break
 
