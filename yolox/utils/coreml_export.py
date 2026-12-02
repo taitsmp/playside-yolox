@@ -69,6 +69,22 @@ def _resolve_img_size(img_size: Union[int, Sequence[int]]) -> Tuple[int, int]:
     return h, w
 
 
+def _copy_model_to_cpu_fp32(model: nn.Module) -> nn.Module:
+    """Clone ``model`` onto CPU without duplicating tensors on CUDA/accelerator VRAM."""
+    memo = {}
+    for p in model.parameters():
+        if id(p) not in memo:
+            memo[id(p)] = nn.Parameter(
+                p.detach().to(device="cpu", dtype=torch.float32).clone(),
+                requires_grad=False,
+            )
+    for b in model.buffers():
+        if id(b) not in memo:
+            target_dtype = torch.float32 if b.is_floating_point() else b.dtype
+            memo[id(b)] = b.detach().to(device="cpu", dtype=target_dtype).clone()
+    return deepcopy(model, memo).eval()
+
+
 def export_coreml(
     model: nn.Module,
     output_path: Union[str, Path],
@@ -80,7 +96,7 @@ def export_coreml(
     output_name: str = "output",
     input_scale: float = 1.0,
     swap_rb: bool = False,
-    input_color_format: str = "BGR",
+    input_color_format: Optional[str] = None,
     input_range: Optional[str] = None,
     fuse: bool = True,
     minimum_deployment_target=None,
@@ -154,7 +170,7 @@ def export_coreml(
 
     from yolox.models import set_grad_checkpoint
 
-    export_model = deepcopy(model).cpu().float().eval()
+    export_model = _copy_model_to_cpu_fp32(model)
     set_grad_checkpoint(export_model, False)
     if fuse:
         export_model = fuse_model(export_model)
@@ -184,6 +200,11 @@ def export_coreml(
         minimum_deployment_target=minimum_deployment_target,
     )
 
+    resolved_color = (
+        input_color_format
+        if input_color_format is not None
+        else ("RGB" if swap_rb else "BGR")
+    )
     resolved_range = input_range
     if resolved_range is None:
         resolved_range = "[0, 1]" if float(input_scale) == 255.0 else "[0, 255]"
@@ -191,7 +212,7 @@ def export_coreml(
     num_classes = getattr(getattr(export_model, "head", None), "num_classes", "")
     strides = getattr(getattr(export_model, "head", None), "strides", [8, 16, 32])
     mlmodel.short_description = (
-        f"YOLOX object detector ({h}x{w}, {input_color_format} {resolved_range}, "
+        f"YOLOX object detector ({h}x{w}, {resolved_color} {resolved_range}, "
         f"decode_in_inference={bool(decode_in_inference)})"
     )
     mlmodel.user_defined_metadata.update(
@@ -202,7 +223,7 @@ def export_coreml(
             "num_classes": str(num_classes),
             "strides": ",".join(str(s) for s in strides),
             "decode_in_inference": str(bool(decode_in_inference)),
-            "input_color_format": str(input_color_format),
+            "input_color_format": str(resolved_color),
             "input_range": str(resolved_range),
             "input_scale": str(float(input_scale)),
             "swap_rb": str(bool(swap_rb)),

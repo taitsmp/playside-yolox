@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding:utf-8 -*-
 
+import contextlib
 import inspect
 import re
+
+import numpy as np
 
 import torch
 
@@ -19,6 +22,31 @@ _AMP_GRAD_SCALER_HAS_DEVICE = (
     and hasattr(torch.amp, "GradScaler")
     and "device" in inspect.signature(torch.amp.GradScaler.__init__).parameters
 )
+
+
+def _legacy_numpy_scalar_safe_globals():
+    """Minimal safe globals allowlist for legacy YOLOX checkpoints that stored np.float64 APs."""
+    allowed = [np.dtype]
+    for mod_path in ("_core.multiarray", "core.multiarray"):
+        mod = np
+        for part in mod_path.split("."):
+            mod = getattr(mod, part, None)
+            if mod is None:
+                break
+        if mod is not None and hasattr(mod, "scalar"):
+            fn = getattr(mod, "scalar")
+            if fn not in allowed:
+                allowed.append(fn)
+    np_dtypes = getattr(np, "dtypes", None)
+    if np_dtypes is not None:
+        for dtype_cls_name in ("Float64DType", "Float32DType", "Int64DType", "Int32DType"):
+            cls = getattr(np_dtypes, dtype_cls_name, None)
+            if cls is not None:
+                allowed.append(cls)
+    return allowed
+
+
+_LEGACY_SAFE_GLOBALS = _legacy_numpy_scalar_safe_globals()
 
 __all__ = [
     "meshgrid",
@@ -39,23 +67,38 @@ def meshgrid(*tensors):
 def torch_load(f, map_location=None, weights_only=True, **kwargs):
     """PyTorch 2.x checkpoint loader defaulting to ``weights_only=True``.
 
-    Pass ``weights_only=False`` explicitly only when loading a trusted legacy
-    checkpoint that contains non-tensor Python/NumPy objects.
+    Allows PyTorch's safe tensor/container types plus NumPy scalar metadata
+    saved in legacy YOLOX checkpoints (e.g. ``best_ap`` / ``curr_ap`` from
+    COCOeval). Pass ``weights_only=False`` explicitly only for other trusted
+    legacy checkpoints.
     """
     if _TORCH_LOAD_SUPPORTS_WEIGHTS_ONLY:
         kwargs["weights_only"] = weights_only
-    return torch.load(f, map_location=map_location, **kwargs)
+    safe_ctx = (
+        torch.serialization.safe_globals(_LEGACY_SAFE_GLOBALS)
+        if (
+            _TORCH_LOAD_SUPPORTS_WEIGHTS_ONLY
+            and weights_only
+            and hasattr(torch.serialization, "safe_globals")
+        )
+        else contextlib.nullcontext()
+    )
+    with safe_ctx:
+        return torch.load(f, map_location=map_location, **kwargs)
 
 
 def amp_autocast(device_type="cuda", dtype=None, enabled=True):
     """Cross-version PyTorch 2.x autocast wrapper."""
-    # Older PyTorch 2.x releases only accept "cuda" or "cpu" as device_type;
-    # when autocast is disabled, "cpu" is always valid and avoids RuntimeError.
-    if not enabled and device_type not in ("cuda", "cpu"):
-        device_type = "cpu"
-    if dtype is None:
-        return torch.amp.autocast(device_type=device_type, enabled=enabled)
-    return torch.amp.autocast(device_type=device_type, dtype=dtype, enabled=enabled)
+    try:
+        if dtype is None:
+            return torch.amp.autocast(device_type=device_type, enabled=enabled)
+        return torch.amp.autocast(
+            device_type=device_type, dtype=dtype, enabled=enabled
+        )
+    except RuntimeError:
+        if not enabled and device_type != "cpu":
+            return torch.amp.autocast(device_type="cpu", enabled=False)
+        raise
 
 
 def make_grad_scaler(device_type="cuda", enabled=True):

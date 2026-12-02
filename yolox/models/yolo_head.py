@@ -261,6 +261,7 @@ class YOLOXHead(nn.Module):
 
     def decode_outputs(self, outputs, dtype=None):
         target_dtype = self._resolve_dtype(dtype, outputs.dtype)
+        outputs = outputs.to(dtype=target_dtype)
         grids = []
         strides = []
         for (hsize, wsize), stride in zip(self.hw, self.strides):
@@ -276,7 +277,7 @@ class YOLOXHead(nn.Module):
         outputs = torch.cat([
             (outputs[..., 0:2] + grids) * strides,
             torch.exp(outputs[..., 2:4]) * strides,
-            outputs[..., 4:].to(dtype=target_dtype)
+            outputs[..., 4:]
         ], dim=-1)
         return outputs
 

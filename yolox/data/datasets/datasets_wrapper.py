@@ -12,6 +12,11 @@ from multiprocessing.pool import ThreadPool
 from loguru import logger
 from tqdm import tqdm
 
+import numpy as np
+
+from torch.utils.data.dataset import ConcatDataset as torchConcatDataset
+from torch.utils.data.dataset import Dataset as torchDataset
+
 try:
     import psutil
 except ImportError:
@@ -37,11 +42,6 @@ def _get_memory_info():
         except OSError:
             pass
     return None, None
-
-import numpy as np
-
-from torch.utils.data.dataset import ConcatDataset as torchConcatDataset
-from torch.utils.data.dataset import Dataset as torchDataset
 
 
 class ConcatDataset(torchConcatDataset):

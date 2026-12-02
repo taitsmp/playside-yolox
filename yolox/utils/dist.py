@@ -12,6 +12,8 @@ This is useful when doing distributed training.
 import functools
 import os
 import pickle
+import shutil
+import subprocess
 import time
 from contextlib import contextmanager
 from loguru import logger
@@ -45,6 +47,18 @@ def get_num_devices():
         if not gpu_list:
             return 0
         return len([g for g in gpu_list.split(",") if g.strip()])
+    if shutil.which("nvidia-smi") is not None:
+        proc = subprocess.run(
+            ["nvidia-smi", "-L"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            gpu_lines = [
+                line for line in proc.stdout.splitlines() if line.strip().startswith("GPU ")
+            ]
+            return len(gpu_lines)
     return torch.cuda.device_count()
 
 

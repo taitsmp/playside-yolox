@@ -281,6 +281,29 @@ def test_official_megvii_yolox_s_strict_load():
     assert torch.isfinite(out_raw).all()
 
 
+def test_torch_load_handles_legacy_numpy_scalar_metadata(tmp_path):
+    """Legacy YOLOX checkpoints saved np.float64 APs; torch_load must load them safely."""
+    exp = get_exp(exp_name="yolox-nano")
+    exp.num_classes = 2
+    model = exp.get_model().cpu()
+    ckpt_path = tmp_path / "legacy_ckpt.pth"
+    torch.save(
+        {
+            "start_epoch": 3,
+            "model": model.state_dict(),
+            "best_ap": np.float64(0.456),
+            "curr_ap": np.float32(0.412),
+        },
+        ckpt_path,
+    )
+    loaded = torch_load(str(ckpt_path), map_location="cpu")
+    assert float(loaded["best_ap"]) == pytest.approx(0.456)
+    assert float(loaded["curr_ap"]) == pytest.approx(0.412, rel=1e-5)
+    fresh = get_exp(exp_name="yolox-nano")
+    fresh.num_classes = 2
+    fresh.get_model().load_state_dict(loaded["model"], strict=True)
+
+
 def test_decode_outputs_honors_explicit_dtype():
     exp = get_exp(exp_name="yolox-nano")
     exp.num_classes = 2
@@ -290,12 +313,16 @@ def test_decode_outputs_honors_explicit_dtype():
     with torch.no_grad():
         raw_fp32 = model(torch.zeros(1, 3, 128, 128, dtype=torch.float32))
         raw_fp16 = raw_fp32.half()
+        # fp16 -> fp32 (both torch.dtype and legacy string)
         dec_as_fp32 = model.head.decode_outputs(raw_fp16, dtype=torch.float32)
         dec_as_str = model.head.decode_outputs(raw_fp16, dtype="torch.FloatTensor")
+        # fp32 -> fp16
+        dec_as_fp16 = model.head.decode_outputs(raw_fp32, dtype=torch.float16)
         dec_default = model.head.decode_outputs(raw_fp16)
 
     assert dec_as_fp32.dtype == torch.float32
     assert dec_as_str.dtype == torch.float32
+    assert dec_as_fp16.dtype == torch.float16
     assert dec_default.dtype == torch.float16
 
 
@@ -714,6 +741,7 @@ def test_coreml_export_and_numerical_parity(tmp_path):
     assert model.head.decode_in_inference is True
 
     # 2) Decoded output with baked [0,1] RGB -> [0,255] BGR preprocessing in FP32
+    #    (input_color_format omitted to verify auto-derivation to "RGB" when swap_rb=True)
     pkg_dec = tmp_path / "yolox_nano_dec_rgb.mlpackage"
     ml_dec = export_coreml(
         model,
@@ -724,7 +752,6 @@ def test_coreml_export_and_numerical_parity(tmp_path):
         compute_units="CPU_ONLY",
         input_scale=255.0,
         swap_rb=True,
-        input_color_format="RGB",
     )
     assert pkg_dec.exists()
     meta_dec = dict(ml_dec.user_defined_metadata)

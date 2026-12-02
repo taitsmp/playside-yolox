@@ -74,9 +74,9 @@ def make_parser():
     parser.add_argument(
         "--input-color-format",
         type=str,
-        default="BGR",
+        default=None,
         choices=["BGR", "RGB"],
-        help="color format metadata label for runtime consumers",
+        help="color format metadata label (defaults to RGB with --swap-rb, else BGR)",
     )
     parser.add_argument(
         "--no-fuse",
