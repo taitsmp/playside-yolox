@@ -6,11 +6,11 @@ import contextlib
 import io
 import itertools
 import json
+import os
 import tempfile
 import time
 from collections import ChainMap, defaultdict
 from loguru import logger
-from tabulate import tabulate
 from tqdm import tqdm
 
 import numpy as np
@@ -19,12 +19,14 @@ import torch
 
 from yolox.data.datasets import COCO_CLASSES
 from yolox.utils import (
+    format_table,
     gather,
     is_main_process,
     postprocess,
     synchronize,
     time_synchronized,
-    xyxy2xywh
+    torch_load,
+    xyxy2xywh,
 )
 
 
@@ -45,7 +47,7 @@ def per_class_AR_table(coco_eval, class_names=COCO_CLASSES, headers=["class", "A
     result_pair = [x for pair in per_class_AR.items() for x in pair]
     row_pair = itertools.zip_longest(*[result_pair[i::num_cols] for i in range(num_cols)])
     table_headers = headers * (num_cols // len(headers))
-    table = tabulate(
+    table = format_table(
         row_pair, tablefmt="pipe", floatfmt=".3f", headers=table_headers, numalign="left",
     )
     return table
@@ -70,7 +72,7 @@ def per_class_AP_table(coco_eval, class_names=COCO_CLASSES, headers=["class", "A
     result_pair = [x for pair in per_class_AP.items() for x in pair]
     row_pair = itertools.zip_longest(*[result_pair[i::num_cols] for i in range(num_cols)])
     table_headers = headers * (num_cols // len(headers))
-    table = tabulate(
+    table = format_table(
         row_pair, tablefmt="pipe", floatfmt=".3f", headers=table_headers, numalign="left",
     )
     return table
@@ -132,8 +134,13 @@ class COCOEvaluator:
             summary (sr): summary info of evaluation.
         """
         # TODO half to amp_test
-        tensor_type = torch.cuda.HalfTensor if half else torch.cuda.FloatTensor
         model = model.eval()
+        first_param = next(model.parameters(), None)
+        if first_param is not None:
+            device = first_param.device
+        else:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        dtype = torch.float16 if half else torch.float32
         if half:
             model = model.half()
         ids = []
@@ -149,9 +156,9 @@ class COCOEvaluator:
             from torch2trt import TRTModule
 
             model_trt = TRTModule()
-            model_trt.load_state_dict(torch.load(trt_file))
+            model_trt.load_state_dict(torch_load(trt_file))
 
-            x = torch.ones(1, 3, test_size[0], test_size[1]).cuda()
+            x = torch.ones(1, 3, test_size[0], test_size[1], device=device)
             model(x)
             model = model_trt
 
@@ -159,7 +166,7 @@ class COCOEvaluator:
             progress_bar(self.dataloader)
         ):
             with torch.no_grad():
-                imgs = imgs.type(tensor_type)
+                imgs = imgs.to(device=device, dtype=dtype)
 
                 # skip the last iters since batchsize might be not enough for batch inference
                 is_time_record = cur_iter < len(self.dataloader) - 1
@@ -186,7 +193,9 @@ class COCOEvaluator:
             data_list.extend(data_list_elem)
             output_data.update(image_wise_data)
 
-        statistics = torch.cuda.FloatTensor([inference_time, nms_time, n_samples])
+        statistics = torch.tensor(
+            [inference_time, nms_time, n_samples], dtype=torch.float32, device=device
+        )
         if distributed:
             # different process/device might have different speed,
             # to make sure the process will not be stucked, sync func is used here.
@@ -284,20 +293,27 @@ class COCOEvaluator:
             cocoGt = self.dataloader.dataset.coco
             # TODO: since pycocotools can't process dict in py36, write data to json file.
             if self.testdev:
-                json.dump(data_dict, open("./yolox_testdev_2017.json", "w"))
+                with open("./yolox_testdev_2017.json", "w") as f:
+                    json.dump(data_dict, f)
                 cocoDt = cocoGt.loadRes("./yolox_testdev_2017.json")
             else:
-                _, tmp = tempfile.mkstemp()
-                json.dump(data_dict, open(tmp, "w"))
-                cocoDt = cocoGt.loadRes(tmp)
+                fd, tmp = tempfile.mkstemp(suffix=".json")
+                try:
+                    with os.fdopen(fd, "w") as f:
+                        json.dump(data_dict, f)
+                    cocoDt = cocoGt.loadRes(tmp)
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
             try:
                 from yolox.layers import COCOeval_opt as COCOeval
-            except ImportError:
+
+                cocoEval = COCOeval(cocoGt, cocoDt, annType[1])
+            except (ImportError, RuntimeError):
                 from pycocotools.cocoeval import COCOeval
 
-                logger.warning("Use standard COCOeval.")
+                cocoEval = COCOeval(cocoGt, cocoDt, annType[1])
 
-            cocoEval = COCOeval(cocoGt, cocoDt, annType[1])
             cocoEval.evaluate()
             cocoEval.accumulate()
             redirect_string = io.StringIO()

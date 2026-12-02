@@ -5,7 +5,11 @@ import functools
 import os
 import time
 from collections import defaultdict, deque
-import psutil
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 import numpy as np
 
@@ -49,6 +53,8 @@ def gpu_mem_usage():
     """
     Compute the GPU memory usage for the current device (MB).
     """
+    if not torch.cuda.is_available():
+        return 0.0
     mem_usage_bytes = torch.cuda.max_memory_allocated()
     return mem_usage_bytes / (1024 * 1024)
 
@@ -57,9 +63,19 @@ def mem_usage():
     """
     Compute the memory usage for the current machine (GB).
     """
+    if psutil is None:
+        return 0.0
     gb = 1 << 30
     mem = psutil.virtual_memory()
     return mem.used / gb
+
+
+def _to_host_scalar(value):
+    if isinstance(value, torch.Tensor):
+        if value.numel() == 1:
+            return float(value.item())
+        return value.detach().cpu().float().numpy()
+    return value
 
 
 class AverageMeter:
@@ -79,26 +95,26 @@ class AverageMeter:
 
     @property
     def median(self):
-        d = np.array(list(self._deque))
+        d = np.array([_to_host_scalar(v) for v in self._deque])
         return np.median(d)
 
     @property
     def avg(self):
         # if deque is empty, nan will be returned.
-        d = np.array(list(self._deque))
+        d = np.array([_to_host_scalar(v) for v in self._deque])
         return d.mean()
 
     @property
     def global_avg(self):
-        return self._total / max(self._count, 1e-5)
+        return _to_host_scalar(self._total) / max(self._count, 1e-5)
 
     @property
     def latest(self):
-        return self._deque[-1] if len(self._deque) > 0 else None
+        return _to_host_scalar(self._deque[-1]) if len(self._deque) > 0 else None
 
     @property
     def total(self):
-        return self._total
+        return _to_host_scalar(self._total)
 
     def reset(self):
         self._deque.clear()

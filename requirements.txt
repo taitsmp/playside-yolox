@@ -1,18 +1,9 @@
-# TODO: Update with exact module version
-numpy
-torch>=1.7
-opencv_python
-loguru
-tqdm
-torchvision
-thop
-ninja
-tabulate
-psutil
-tensorboard
-
-# verified versions
-# pycocotools corresponds to https://github.com/ppwwyyxx/cocoapi
-pycocotools>=2.0.2
-onnx>=1.13.0
-onnx-simplifier==0.4.10
+torch>=2.6
+torchvision>=0.21
+numpy>=1.24
+opencv-python-headless>=4.8
+loguru>=0.6
+tqdm>=4.60
+pycocotools>=2.0
+Pillow>=10.0
+PyYAML>=6.0

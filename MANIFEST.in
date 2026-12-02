@@ -1,2 +1,1 @@
-include requirements.txt
-recursive-include yolox *.cpp *.h *.cu *.cuh *.cc
+include LICENSE README.md pyproject.toml requirements.txt

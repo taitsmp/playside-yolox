@@ -123,7 +123,9 @@ class Predictor(object):
             from torch2trt import TRTModule
 
             model_trt = TRTModule()
-            model_trt.load_state_dict(torch.load(trt_file))
+            from yolox.utils import torch_load
+
+            model_trt.load_state_dict(torch_load(trt_file))
 
             x = torch.ones(1, 3, exp.test_size[0], exp.test_size[1]).cuda()
             self.model(x)
@@ -190,6 +192,7 @@ def image_demo(predictor, vis_folder, path, current_time, save_result):
     else:
         files = [path]
     files.sort()
+    gui_available = not save_result
     for image_name in files:
         outputs, img_info = predictor.inference(image_name)
         result_image = predictor.visual(outputs[0], img_info, predictor.confthre)
@@ -201,9 +204,19 @@ def image_demo(predictor, vis_folder, path, current_time, save_result):
             save_file_name = os.path.join(save_folder, os.path.basename(image_name))
             logger.info("Saving detection result in {}".format(save_file_name))
             cv2.imwrite(save_file_name, result_image)
-        ch = cv2.waitKey(0)
-        if ch == 27 or ch == ord("q") or ch == ord("Q"):
-            break
+        elif gui_available:
+            try:
+                ch = cv2.waitKey(0)
+            except cv2.error:
+                logger.warning(
+                    "OpenCV GUI backend is unavailable (headless build). "
+                    "Continuing without interactive display; pass --save_result to write "
+                    "outputs or install opencv-python for display."
+                )
+                gui_available = False
+                continue
+            if ch == 27 or ch == ord("q") or ch == ord("Q"):
+                break
 
 
 def imageflow_demo(predictor, vis_folder, current_time, args):
@@ -232,11 +245,17 @@ def imageflow_demo(predictor, vis_folder, current_time, args):
             if args.save_result:
                 vid_writer.write(result_frame)
             else:
-                cv2.namedWindow("yolox", cv2.WINDOW_NORMAL)
-                cv2.imshow("yolox", result_frame)
-            ch = cv2.waitKey(1)
-            if ch == 27 or ch == ord("q") or ch == ord("Q"):
-                break
+                try:
+                    cv2.namedWindow("yolox", cv2.WINDOW_NORMAL)
+                    cv2.imshow("yolox", result_frame)
+                    ch = cv2.waitKey(1)
+                except cv2.error as exc:
+                    raise RuntimeError(
+                        "OpenCV GUI backend is unavailable (headless build). "
+                        "Pass --save_result to write video output or install opencv-python."
+                    ) from exc
+                if ch == 27 or ch == ord("q") or ch == ord("Q"):
+                    break
         else:
             break
 
@@ -280,7 +299,9 @@ def main(exp, args):
         else:
             ckpt_file = args.ckpt
         logger.info("loading checkpoint")
-        ckpt = torch.load(ckpt_file, map_location="cpu")
+        from yolox.utils import torch_load
+
+        ckpt = torch_load(ckpt_file, map_location="cpu")
         # load the model state dict
         model.load_state_dict(ckpt["model"])
         logger.info("loaded checkpoint done.")

@@ -20,7 +20,11 @@ __all__ = [
 
 
 def get_model_info(model: nn.Module, tsize: Sequence[int]) -> str:
-    from thop import profile
+    try:
+        from thop import profile
+    except ImportError:
+        params = sum(p.numel() for p in model.parameters()) / 1e6
+        return "Params: {:.2f}M".format(params)
 
     stride = 64
     img = torch.zeros((1, 3, stride, stride), device=next(model.parameters()).device)

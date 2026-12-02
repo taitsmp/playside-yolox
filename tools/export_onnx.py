@@ -3,6 +3,7 @@
 # Copyright (c) Megvii, Inc. and its affiliates.
 
 import argparse
+import inspect
 import os
 from loguru import logger
 
@@ -11,7 +12,7 @@ from torch import nn
 
 from yolox.exp import get_exp
 from yolox.models.network_blocks import SiLU
-from yolox.utils import replace_module
+from yolox.utils import replace_module, torch_load
 
 
 def make_parser():
@@ -58,10 +59,17 @@ def make_parser():
     return parser
 
 
-@logger.catch
+@logger.catch(reraise=True)
 def main():
     args = make_parser().parse_args()
     logger.info("args value: {}".format(args))
+    try:
+        import onnx  # noqa: F401
+    except ImportError as exc:
+        raise ImportError(
+            "onnx is required for ONNX export. "
+            "Install with `pip install 'playside-yolox[onnx]'`."
+        ) from exc
     exp = get_exp(args.exp_file, args.name)
     exp.merge(args.opts)
 
@@ -76,7 +84,7 @@ def main():
         ckpt_file = args.ckpt
 
     # load the model state dict
-    ckpt = torch.load(ckpt_file, map_location="cpu")
+    ckpt = torch_load(ckpt_file, map_location="cpu")
 
     model.eval()
     if "model" in ckpt:
@@ -88,28 +96,38 @@ def main():
     logger.info("loading checkpoint done.")
     dummy_input = torch.randn(args.batch_size, 3, exp.test_size[0], exp.test_size[1])
 
-    torch.onnx._export(
-        model,
-        dummy_input,
-        args.output_name,
+    export_kwargs = dict(
         input_names=[args.input],
         output_names=[args.output],
         dynamic_axes={args.input: {0: 'batch'},
                       args.output: {0: 'batch'}} if args.dynamic else None,
         opset_version=args.opset,
     )
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
+
+    torch.onnx.export(
+        model,
+        dummy_input,
+        args.output_name,
+        **export_kwargs,
+    )
     logger.info("generated onnx model named {}".format(args.output_name))
 
     if not args.no_onnxsim:
-        import onnx
-        from onnxsim import simplify
-
-        # use onnx-simplifier to reduce reduent model.
-        onnx_model = onnx.load(args.output_name)
-        model_simp, check = simplify(onnx_model)
-        assert check, "Simplified ONNX model could not be validated"
-        onnx.save(model_simp, args.output_name)
-        logger.info("generated simplified onnx model named {}".format(args.output_name))
+        try:
+            from onnxsim import simplify
+        except ImportError:
+            logger.warning(
+                "onnxsim is not installed; skipping ONNX graph simplification."
+            )
+        else:
+            # use onnx-simplifier to reduce redundant nodes.
+            onnx_model = onnx.load(args.output_name)
+            model_simp, check = simplify(onnx_model)
+            assert check, "Simplified ONNX model could not be validated"
+            onnx.save(model_simp, args.output_name)
+            logger.info("generated simplified onnx model named {}".format(args.output_name))
 
 
 if __name__ == "__main__":

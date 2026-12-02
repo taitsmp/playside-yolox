@@ -2,8 +2,10 @@
 # -*- encoding: utf-8 -*-
 # Copyright (c) Megvii Inc. All rights reserved.
 
+import torch
 from torch import nn
 
+from .checkpoint_utils import checkpoint_preserve_bn
 from .network_blocks import BaseConv, CSPLayer, DWConv, Focus, ResLayer, SPPBottleneck
 
 
@@ -17,6 +19,7 @@ class Darknet(nn.Module):
         in_channels=3,
         stem_out_channels=32,
         out_features=("dark3", "dark4", "dark5"),
+        grad_checkpoint=False,
     ):
         """
         Args:
@@ -29,6 +32,7 @@ class Darknet(nn.Module):
         super().__init__()
         assert out_features, "please provide output features of Darknet"
         self.out_features = out_features
+        self.grad_checkpoint = bool(grad_checkpoint)
         self.stem = nn.Sequential(
             BaseConv(in_channels, stem_out_channels, ksize=3, stride=1, act="lrelu"),
             *self.make_group_layer(stem_out_channels, num_blocks=1, stride=2),
@@ -83,14 +87,30 @@ class Darknet(nn.Module):
         outputs = {}
         x = self.stem(x)
         outputs["stem"] = x
-        x = self.dark2(x)
-        outputs["dark2"] = x
-        x = self.dark3(x)
-        outputs["dark3"] = x
-        x = self.dark4(x)
-        outputs["dark4"] = x
-        x = self.dark5(x)
-        outputs["dark5"] = x
+        use_ckpt = (
+            self.training
+            and self.grad_checkpoint
+            and not torch.jit.is_scripting()
+            and not torch.onnx.is_in_onnx_export()
+        )
+        if use_ckpt:
+            x = checkpoint_preserve_bn(self.dark2, self.dark2, x)
+            outputs["dark2"] = x
+            x = checkpoint_preserve_bn(self.dark3, self.dark3, x)
+            outputs["dark3"] = x
+            x = checkpoint_preserve_bn(self.dark4, self.dark4, x)
+            outputs["dark4"] = x
+            x = checkpoint_preserve_bn(self.dark5, self.dark5, x)
+            outputs["dark5"] = x
+        else:
+            x = self.dark2(x)
+            outputs["dark2"] = x
+            x = self.dark3(x)
+            outputs["dark3"] = x
+            x = self.dark4(x)
+            outputs["dark4"] = x
+            x = self.dark5(x)
+            outputs["dark5"] = x
         return {k: v for k, v in outputs.items() if k in self.out_features}
 
 
@@ -102,10 +122,12 @@ class CSPDarknet(nn.Module):
         out_features=("dark3", "dark4", "dark5"),
         depthwise=False,
         act="silu",
+        grad_checkpoint=False,
     ):
         super().__init__()
         assert out_features, "please provide output features of Darknet"
         self.out_features = out_features
+        self.grad_checkpoint = bool(grad_checkpoint)
         Conv = DWConv if depthwise else BaseConv
 
         base_channels = int(wid_mul * 64)  # 64
@@ -168,12 +190,28 @@ class CSPDarknet(nn.Module):
         outputs = {}
         x = self.stem(x)
         outputs["stem"] = x
-        x = self.dark2(x)
-        outputs["dark2"] = x
-        x = self.dark3(x)
-        outputs["dark3"] = x
-        x = self.dark4(x)
-        outputs["dark4"] = x
-        x = self.dark5(x)
-        outputs["dark5"] = x
+        use_ckpt = (
+            self.training
+            and self.grad_checkpoint
+            and not torch.jit.is_scripting()
+            and not torch.onnx.is_in_onnx_export()
+        )
+        if use_ckpt:
+            x = checkpoint_preserve_bn(self.dark2, self.dark2, x)
+            outputs["dark2"] = x
+            x = checkpoint_preserve_bn(self.dark3, self.dark3, x)
+            outputs["dark3"] = x
+            x = checkpoint_preserve_bn(self.dark4, self.dark4, x)
+            outputs["dark4"] = x
+            x = checkpoint_preserve_bn(self.dark5, self.dark5, x)
+            outputs["dark5"] = x
+        else:
+            x = self.dark2(x)
+            outputs["dark2"] = x
+            x = self.dark3(x)
+            outputs["dark3"] = x
+            x = self.dark4(x)
+            outputs["dark4"] = x
+            x = self.dark5(x)
+            outputs["dark5"] = x
         return {k: v for k, v in outputs.items() if k in self.out_features}

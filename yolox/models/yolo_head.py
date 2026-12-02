@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from yolox.utils import bboxes_iou, cxcywh2xyxy, meshgrid, visualize_assign
+from yolox.utils import amp_autocast, bboxes_iou, cxcywh2xyxy, meshgrid, visualize_assign
 
 from .losses import IOUloss
 from .network_blocks import BaseConv, DWConv
@@ -162,15 +162,21 @@ class YOLOXHead(nn.Module):
 
             if self.training:
                 output = torch.cat([reg_output, obj_output, cls_output], 1)
+                # Keep grid/stride/box decoding in fp32 under bf16 to avoid 7-bit mantissa
+                # anchor-center rounding on wide inputs (e.g. >=1024px).
+                use_fp32_head = xin[0].dtype == torch.bfloat16
+                head_dtype = torch.float32 if use_fp32_head else xin[0].dtype
+                if use_fp32_head:
+                    output = output.float()
                 output, grid = self.get_output_and_grid(
-                    output, k, stride_this_level, xin[0].type()
+                    output, k, stride_this_level, head_dtype
                 )
                 x_shifts.append(grid[:, :, 0])
                 y_shifts.append(grid[:, :, 1])
                 expanded_strides.append(
-                    torch.zeros(1, grid.shape[1])
-                    .fill_(stride_this_level)
-                    .type_as(xin[0])
+                    torch.zeros(
+                        1, grid.shape[1], device=xin[0].device, dtype=head_dtype
+                    ).fill_(stride_this_level)
                 )
                 if self.use_l1:
                     batch_size = reg_output.shape[0]
@@ -181,6 +187,8 @@ class YOLOXHead(nn.Module):
                     reg_output = reg_output.permute(0, 1, 3, 4, 2).reshape(
                         batch_size, -1, 4
                     )
+                    if use_fp32_head:
+                        reg_output = reg_output.float()
                     origin_preds.append(reg_output.clone())
 
             else:
@@ -191,6 +199,9 @@ class YOLOXHead(nn.Module):
             outputs.append(output)
 
         if self.training:
+            loss_dtype = (
+                torch.float32 if xin[0].dtype == torch.bfloat16 else xin[0].dtype
+            )
             return self.get_losses(
                 imgs,
                 x_shifts,
@@ -199,7 +210,7 @@ class YOLOXHead(nn.Module):
                 labels,
                 torch.cat(outputs, 1),
                 origin_preds,
-                dtype=xin[0].dtype,
+                dtype=loss_dtype,
             )
         else:
             self.hw = [x.shape[-2:] for x in outputs]
@@ -212,15 +223,46 @@ class YOLOXHead(nn.Module):
             else:
                 return outputs
 
-    def get_output_and_grid(self, output, k, stride, dtype):
+    @staticmethod
+    def _resolve_dtype(dtype, fallback):
+        if dtype is None:
+            return fallback
+        if isinstance(dtype, torch.dtype):
+            return dtype
+        name = None
+        if isinstance(dtype, str):
+            name = dtype.lower()
+        elif isinstance(dtype, type) and hasattr(dtype, "__name__"):
+            name = dtype.__name__.lower()
+        if name is not None:
+            if "bfloat16" in name:
+                return torch.bfloat16
+            if "half" in name or "float16" in name:
+                return torch.float16
+            if "double" in name or "float64" in name:
+                return torch.float64
+            if "float" in name:
+                return torch.float32
+        return fallback
+
+    def get_output_and_grid(self, output, k, stride, dtype=None):
         grid = self.grids[k]
+        target_dtype = self._resolve_dtype(dtype, output.dtype)
 
         batch_size = output.shape[0]
         n_ch = 5 + self.num_classes
         hsize, wsize = output.shape[-2:]
-        if grid.shape[2:4] != output.shape[2:4]:
+        if (
+            grid.shape[2:4] != output.shape[2:4]
+            or grid.device != output.device
+            or grid.dtype != target_dtype
+        ):
             yv, xv = meshgrid([torch.arange(hsize), torch.arange(wsize)])
-            grid = torch.stack((xv, yv), 2).view(1, 1, hsize, wsize, 2).type(dtype)
+            grid = (
+                torch.stack((xv, yv), 2)
+                .view(1, 1, hsize, wsize, 2)
+                .to(device=output.device, dtype=target_dtype)
+            )
             self.grids[k] = grid
 
         output = output.view(batch_size, 1, n_ch, hsize, wsize)
@@ -232,7 +274,9 @@ class YOLOXHead(nn.Module):
         output[..., 2:4] = torch.exp(output[..., 2:4]) * stride
         return output, grid
 
-    def decode_outputs(self, outputs, dtype):
+    def decode_outputs(self, outputs, dtype=None):
+        target_dtype = self._resolve_dtype(dtype, outputs.dtype)
+        outputs = outputs.to(dtype=target_dtype)
         grids = []
         strides = []
         for (hsize, wsize), stride in zip(self.hw, self.strides):
@@ -242,8 +286,8 @@ class YOLOXHead(nn.Module):
             shape = grid.shape[:2]
             strides.append(torch.full((*shape, 1), stride))
 
-        grids = torch.cat(grids, dim=1).type(dtype)
-        strides = torch.cat(strides, dim=1).type(dtype)
+        grids = torch.cat(grids, dim=1).to(device=outputs.device, dtype=target_dtype)
+        strides = torch.cat(strides, dim=1).to(device=outputs.device, dtype=target_dtype)
 
         outputs = torch.cat([
             (outputs[..., 0:2] + grids) * strides,
@@ -325,9 +369,9 @@ class YOLOXHead(nn.Module):
                         raise  # RuntimeError might not caused by CUDA OOM
 
                     logger.error(
-                        "OOM RuntimeError is raised due to the huge memory cost during label assignment. \
-                           CPU mode is applied in this batch. If you want to avoid this issue, \
-                           try to reduce the batch size or image size."
+                        "OOM RuntimeError is raised due to the huge memory cost during label "
+                        "assignment. CPU mode is applied in this batch. If you want to avoid "
+                        "this issue, try to reduce the batch size or image size."
                     )
                     torch.cuda.empty_cache()
                     (
@@ -471,7 +515,7 @@ class YOLOXHead(nn.Module):
         if mode == "cpu":
             cls_preds_, obj_preds_ = cls_preds_.cpu(), obj_preds_.cpu()
 
-        with torch.cuda.amp.autocast(enabled=False):
+        with amp_autocast(device_type=cls_preds_.device.type, enabled=False):
             cls_preds_ = (
                 cls_preds_.float().sigmoid_() * obj_preds_.float().sigmoid_()
             ).sqrt()
@@ -549,7 +593,7 @@ class YOLOXHead(nn.Module):
         dynamic_ks = torch.clamp(topk_ious.sum(1).int(), min=1)
         for gt_idx in range(num_gt):
             _, pos_idx = torch.topk(
-                cost[gt_idx], k=dynamic_ks[gt_idx], largest=False
+                cost[gt_idx], k=int(dynamic_ks[gt_idx].item()), largest=False
             )
             matching_matrix[gt_idx][pos_idx] = 1
 

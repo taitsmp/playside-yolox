@@ -18,7 +18,6 @@ import importlib.util
 import json
 import os
 from collections.abc import MutableMapping
-import packaging.version
 from loguru import logger
 
 import torch
@@ -172,6 +171,8 @@ class MlflowLogger:
         # "synchronous" flag is only available with mlflow version >= 2.8.0
         # https://github.com/mlflow/mlflow/pull/9705
         # https://github.com/mlflow/mlflow/releases/tag/v2.8.0
+        import packaging.version
+
         self._async_log = packaging.version.parse(
             self._ml_flow.__version__) >= packaging.version.parse("2.8.0")
 
