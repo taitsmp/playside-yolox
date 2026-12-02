@@ -282,7 +282,7 @@ def test_official_megvii_yolox_s_strict_load():
 
 
 def test_torch_load_handles_legacy_numpy_scalar_metadata(tmp_path):
-    """Legacy YOLOX checkpoints saved np.float64 APs; torch_load must load them safely."""
+    """Legacy YOLOX checkpoints saved np.float64 APs (NumPy 1.x & 2.x); load safely."""
     exp = get_exp(exp_name="yolox-nano")
     exp.num_classes = 2
     model = exp.get_model().cpu()
@@ -302,6 +302,33 @@ def test_torch_load_handles_legacy_numpy_scalar_metadata(tmp_path):
     fresh = get_exp(exp_name="yolox-nano")
     fresh.num_classes = 2
     fresh.get_model().load_state_dict(loaded["model"], strict=True)
+
+    # Also verify a real NumPy 1.x checkpoint ("numpy.core.multiarray.scalar") loads under NumPy 2
+    import zipfile
+
+    np1_ckpt = tmp_path / "np1_legacy.pth"
+    with zipfile.ZipFile(ckpt_path, "r") as zin, zipfile.ZipFile(np1_ckpt, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename.endswith("data.pkl"):
+                data = data.replace(b"numpy._core.multiarray", b"numpy.core.multiarray")
+                assert b"numpy.core.multiarray" in data
+            zout.writestr(item, data)
+
+    loaded_np1 = torch_load(str(np1_ckpt), map_location="cpu")
+    assert float(loaded_np1["best_ap"]) == pytest.approx(0.456)
+    assert float(loaded_np1["curr_ap"]) == pytest.approx(0.412, rel=1e-5)
+    fresh.get_model().load_state_dict(loaded_np1["model"], strict=True)
+
+
+def test_trainer_rejects_cpu_fp16(tmp_path, monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    exp = get_exp(exp_name="yolox-nano")
+    exp.output_dir = str(tmp_path / "out")
+    args = make_parser().parse_args(["-n", "yolox-nano", "--fp16", "--logger", "none"])
+    args.experiment_name = "cpu_fp16_err"
+    with pytest.raises(ValueError, match="bf16"):
+        Trainer(exp, args)
 
 
 def test_decode_outputs_honors_explicit_dtype():

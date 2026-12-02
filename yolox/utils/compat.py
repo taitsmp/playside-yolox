@@ -27,6 +27,7 @@ _AMP_GRAD_SCALER_HAS_DEVICE = (
 def _legacy_numpy_scalar_safe_globals():
     """Minimal safe globals allowlist for legacy YOLOX checkpoints that stored np.float64 APs."""
     allowed = [np.dtype]
+    scalar_fn = None
     for mod_path in ("_core.multiarray", "core.multiarray"):
         mod = np
         for part in mod_path.split("."):
@@ -34,9 +35,13 @@ def _legacy_numpy_scalar_safe_globals():
             if mod is None:
                 break
         if mod is not None and hasattr(mod, "scalar"):
-            fn = getattr(mod, "scalar")
-            if fn not in allowed:
-                allowed.append(fn)
+            scalar_fn = getattr(mod, "scalar")
+            break
+    if scalar_fn is not None:
+        # Register both NumPy 1.x ("numpy.core...") and NumPy 2.x ("numpy._core...") names.
+        allowed.append(scalar_fn)
+        allowed.append((scalar_fn, "numpy.core.multiarray.scalar"))
+        allowed.append((scalar_fn, "numpy._core.multiarray.scalar"))
     np_dtypes = getattr(np, "dtypes", None)
     if np_dtypes is not None:
         for dtype_cls_name in ("Float64DType", "Float32DType", "Int64DType", "Int32DType"):

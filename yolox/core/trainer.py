@@ -86,6 +86,15 @@ class Trainer:
             cli_amp_dtype is not None
         )
         self.amp_dtype = torch.bfloat16 if amp_dtype_str == "bf16" else torch.float16
+        if (
+            self.amp_training
+            and self.device_type == "cpu"
+            and self.amp_dtype == torch.float16
+        ):
+            raise ValueError(
+                "CPU mixed precision only supports bf16; pass `--amp-dtype bf16` "
+                "or disable `--fp16` on CPU."
+            )
         # GradScaler is only used for fp16 on CUDA; bf16 does not require loss scaling.
         self.use_grad_scaler = (
             self.amp_training

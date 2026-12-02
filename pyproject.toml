@@ -23,8 +23,8 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "torch>=2.0",
-    "torchvision>=0.15",
+    "torch>=2.3",
+    "torchvision>=0.18",
     "numpy>=1.24",
     "opencv-python-headless>=4.8",
     "loguru>=0.6",
@@ -79,6 +79,9 @@ version = {attr = "yolox.__version__"}
 "" = "."
 "yolox.tools" = "tools"
 "yolox.exp.default" = "exps/default"
+
+[tool.setuptools.package-data]
+"yolox.layers" = ["cocoeval/*.cpp", "cocoeval/*.h"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
