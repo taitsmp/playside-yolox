@@ -17,6 +17,27 @@ try:
 except ImportError:
     psutil = None
 
+
+def _get_memory_info():
+    """Return (available_bytes, total_bytes), or (None, None) if unavailable."""
+    if psutil is not None:
+        mem = psutil.virtual_memory()
+        return mem.available, mem.total
+    meminfo_path = "/proc/meminfo"
+    if os.path.isfile(meminfo_path):
+        info = {}
+        try:
+            with open(meminfo_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[0] in ("MemAvailable:", "MemTotal:"):
+                        info[parts[0]] = int(parts[1]) * 1024
+            if "MemAvailable:" in info and "MemTotal:" in info:
+                return info["MemAvailable:"], info["MemTotal:"]
+        except OSError:
+            pass
+    return None, None
+
 import numpy as np
 
 from torch.utils.data.dataset import ConcatDataset as torchConcatDataset
@@ -208,22 +229,23 @@ class CacheDataset(Dataset, metaclass=ABCMeta):
         gb = 1 << 30
 
         if self.cache_type == "ram":
-            if psutil is None:
-                logger.info(
-                    f"{mem_required / gb:.1f}GB RAM required (psutil not installed; "
-                    f"skipping available RAM check)."
+            avail_mem, total_mem = _get_memory_info()
+            if avail_mem is None:
+                logger.warning(
+                    f"{mem_required / gb:.1f}GB RAM required, but available RAM cannot be "
+                    f"checked without psutil. Disabling RAM caching; install psutil "
+                    f"(`pip install 'playside-yolox[logging]'`) to enable it."
                 )
+                self.cache = False
+            elif mem_required > avail_mem:
+                self.cache = False
             else:
-                mem = psutil.virtual_memory()
-                if mem_required > mem.available:
-                    self.cache = False
-                else:
-                    logger.info(
-                        f"{mem_required / gb:.1f}GB RAM required, "
-                        f"{mem.available / gb:.1f}/{mem.total / gb:.1f}GB RAM available, "
-                        f"Since the first thing we do is cache, "
-                        f"there is no guarantee that the remaining memory space is sufficient"
-                    )
+                logger.info(
+                    f"{mem_required / gb:.1f}GB RAM required, "
+                    f"{avail_mem / gb:.1f}/{total_mem / gb:.1f}GB RAM available, "
+                    f"Since the first thing we do is cache, "
+                    f"there is no guarantee that the remaining memory space is sufficient"
+                )
 
         if self.cache and self.imgs is None:
             if self.cache_type == 'ram':

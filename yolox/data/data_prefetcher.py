@@ -21,9 +21,9 @@ class DataPrefetcher:
         else:
             self.device = torch.device(device)
             self.use_cuda = self.device.type == "cuda"
-        self.stream = torch.cuda.Stream() if self.use_cuda else None
+        self.stream = torch.cuda.Stream(device=self.device) if self.use_cuda else None
         self.input_cuda = self._input_cuda_for_image
-        self.record_stream = DataPrefetcher._record_stream_for_image
+        self.record_stream = self._record_stream_for_image
         self.preload()
 
     def preload(self):
@@ -37,27 +37,27 @@ class DataPrefetcher:
         if self.use_cuda:
             with torch.cuda.stream(self.stream):
                 self.input_cuda()
-                self.next_target = self.next_target.cuda(non_blocking=True)
+                self.next_target = self.next_target.to(self.device, non_blocking=True)
         elif self.device.type != "cpu":
             self.next_input = self.next_input.to(self.device)
             self.next_target = self.next_target.to(self.device)
 
     def next(self):
         if self.use_cuda:
-            torch.cuda.current_stream().wait_stream(self.stream)
+            cur_stream = torch.cuda.current_stream(self.device)
+            cur_stream.wait_stream(self.stream)
         input = self.next_input
         target = self.next_target
         if self.use_cuda:
             if input is not None:
                 self.record_stream(input)
             if target is not None:
-                target.record_stream(torch.cuda.current_stream())
+                target.record_stream(cur_stream)
         self.preload()
         return input, target
 
     def _input_cuda_for_image(self):
-        self.next_input = self.next_input.cuda(non_blocking=True)
+        self.next_input = self.next_input.to(self.device, non_blocking=True)
 
-    @staticmethod
-    def _record_stream_for_image(input):
-        input.record_stream(torch.cuda.current_stream())
+    def _record_stream_for_image(self, input):
+        input.record_stream(torch.cuda.current_stream(self.device))

@@ -3,6 +3,7 @@
 
 import contextlib
 import datetime
+import inspect
 import math
 import os
 import time
@@ -37,6 +38,19 @@ from yolox.utils import (
     synchronize,
     torch_load,
 )
+
+
+def _cuda_bf16_support():
+    """Return (supported, native_hardware) for CUDA bfloat16."""
+    if not hasattr(torch.cuda, "is_bf16_supported"):
+        return False, False
+    params = inspect.signature(torch.cuda.is_bf16_supported).parameters
+    if "including_emulation" in params:
+        supported = bool(torch.cuda.is_bf16_supported(including_emulation=True))
+        native = bool(torch.cuda.is_bf16_supported(including_emulation=False))
+        return supported, native
+    native = bool(torch.cuda.is_bf16_supported())
+    return native, native
 
 
 class Trainer:
@@ -221,15 +235,18 @@ class Trainer:
         # model related init
         if self.device_type == "cuda":
             torch.cuda.set_device(self.local_rank)
-            if (
-                self.amp_training
-                and self.amp_dtype == torch.bfloat16
-                and hasattr(torch.cuda, "is_bf16_supported")
-                and not torch.cuda.is_bf16_supported()
-            ):
-                logger.warning(
-                    "Native hardware bf16 is not reported by this GPU; running with emulated bf16."
-                )
+            if self.amp_training and self.amp_dtype == torch.bfloat16:
+                bf16_ok, bf16_native = _cuda_bf16_support()
+                if not bf16_ok:
+                    raise RuntimeError(
+                        "CUDA bfloat16 is not supported on this GPU/PyTorch build. "
+                        "Use `--amp-dtype fp16` instead."
+                    )
+                if not bf16_native:
+                    logger.warning(
+                        "Native hardware bf16 is not reported by this GPU; "
+                        "running with emulated bf16."
+                    )
 
         model = self.exp.get_model()
         if self.grad_checkpoint:
@@ -242,9 +259,7 @@ class Trainer:
         model.to(self.device)
 
         # solver related init
-        effective_batch_size = self.args.batch_size * self.grad_accumulate
-        self.optimizer = self.exp.get_optimizer(effective_batch_size)
-        self._current_lr = self.optimizer.param_groups[0]["lr"]
+        self.optimizer = self.exp.get_optimizer(self.args.batch_size)
 
         # value of epoch will be set in `resume_train`
         model = self.resume_train(model)
@@ -261,6 +276,14 @@ class Trainer:
         self.prefetcher = DataPrefetcher(self.train_loader, device=self.device)
         # max_iter means iters per epoch
         self.max_iter = len(self.train_loader)
+
+        effective_accum = min(self.grad_accumulate, max(1, self.max_iter))
+        effective_batch_size = self.args.batch_size * effective_accum
+        if not self.args.resume and self.exp.warmup_epochs <= 0:
+            init_lr = self.exp.basic_lr_per_img * effective_batch_size
+            for param_group in self.optimizer.param_groups:
+                param_group["lr"] = init_lr
+        self._current_lr = self.optimizer.param_groups[0]["lr"]
 
         self.lr_scheduler = self.exp.get_lr_scheduler(
             self.exp.basic_lr_per_img * effective_batch_size, self.max_iter
@@ -547,8 +570,8 @@ class Trainer:
                 "start_epoch": self.epoch + 1,
                 "model": save_model.state_dict(),
                 "optimizer": self.optimizer.state_dict(),
-                "best_ap": self.best_ap,
-                "curr_ap": ap,
+                "best_ap": float(self.best_ap),
+                "curr_ap": float(ap) if ap is not None else None,
             }
             save_checkpoint(
                 ckpt_state,

@@ -212,8 +212,27 @@ class YOLOXHead(nn.Module):
             else:
                 return outputs
 
+    @staticmethod
+    def _resolve_dtype(dtype, fallback):
+        if dtype is None:
+            return fallback
+        if isinstance(dtype, torch.dtype):
+            return dtype
+        if isinstance(dtype, str):
+            lower = dtype.lower()
+            if "bfloat16" in lower:
+                return torch.bfloat16
+            if "half" in lower or "float16" in lower:
+                return torch.float16
+            if "double" in lower or "float64" in lower:
+                return torch.float64
+            if "float" in lower:
+                return torch.float32
+        return fallback
+
     def get_output_and_grid(self, output, k, stride, dtype=None):
         grid = self.grids[k]
+        target_dtype = self._resolve_dtype(dtype, output.dtype)
 
         batch_size = output.shape[0]
         n_ch = 5 + self.num_classes
@@ -221,13 +240,13 @@ class YOLOXHead(nn.Module):
         if (
             grid.shape[2:4] != output.shape[2:4]
             or grid.device != output.device
-            or grid.dtype != output.dtype
+            or grid.dtype != target_dtype
         ):
             yv, xv = meshgrid([torch.arange(hsize), torch.arange(wsize)])
             grid = (
                 torch.stack((xv, yv), 2)
                 .view(1, 1, hsize, wsize, 2)
-                .to(device=output.device, dtype=output.dtype)
+                .to(device=output.device, dtype=target_dtype)
             )
             self.grids[k] = grid
 
@@ -241,6 +260,7 @@ class YOLOXHead(nn.Module):
         return output, grid
 
     def decode_outputs(self, outputs, dtype=None):
+        target_dtype = self._resolve_dtype(dtype, outputs.dtype)
         grids = []
         strides = []
         for (hsize, wsize), stride in zip(self.hw, self.strides):
@@ -250,13 +270,13 @@ class YOLOXHead(nn.Module):
             shape = grid.shape[:2]
             strides.append(torch.full((*shape, 1), stride))
 
-        grids = torch.cat(grids, dim=1).to(device=outputs.device, dtype=outputs.dtype)
-        strides = torch.cat(strides, dim=1).to(device=outputs.device, dtype=outputs.dtype)
+        grids = torch.cat(grids, dim=1).to(device=outputs.device, dtype=target_dtype)
+        strides = torch.cat(strides, dim=1).to(device=outputs.device, dtype=target_dtype)
 
         outputs = torch.cat([
             (outputs[..., 0:2] + grids) * strides,
             torch.exp(outputs[..., 2:4]) * strides,
-            outputs[..., 4:]
+            outputs[..., 4:].to(dtype=target_dtype)
         ], dim=-1)
         return outputs
 

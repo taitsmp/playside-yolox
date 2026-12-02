@@ -3,6 +3,7 @@
 # Copyright (c) Megvii, Inc. and its affiliates.
 
 import argparse
+import inspect
 import os
 from loguru import logger
 
@@ -88,15 +89,21 @@ def main():
     logger.info("loading checkpoint done.")
     dummy_input = torch.randn(args.batch_size, 3, exp.test_size[0], exp.test_size[1])
 
-    torch.onnx.export(
-        model,
-        dummy_input,
-        args.output_name,
+    export_kwargs = dict(
         input_names=[args.input],
         output_names=[args.output],
         dynamic_axes={args.input: {0: 'batch'},
                       args.output: {0: 'batch'}} if args.dynamic else None,
         opset_version=args.opset,
+    )
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
+
+    torch.onnx.export(
+        model,
+        dummy_input,
+        args.output_name,
+        **export_kwargs,
     )
     logger.info("generated onnx model named {}".format(args.output_name))
 

@@ -78,7 +78,10 @@ def make_parser():
         dest="accumulate",
         type=int,
         default=None,
-        help="Gradient accumulation micro-batches per optimizer step (overrides exp.grad_accumulate).",
+        help=(
+            "Gradient accumulation micro-batches per optimizer step "
+            "(overrides exp.grad_accumulate)."
+        ),
     )
     parser.add_argument(
         "--grad-checkpoint",

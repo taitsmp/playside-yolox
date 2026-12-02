@@ -70,6 +70,14 @@ def mem_usage():
     return mem.used / gb
 
 
+def _to_host_scalar(value):
+    if isinstance(value, torch.Tensor):
+        if value.numel() == 1:
+            return float(value.item())
+        return value.detach().cpu().float().numpy()
+    return value
+
+
 class AverageMeter:
     """Track a series of values and provide access to smoothed values over a
     window or the global series average.
@@ -87,26 +95,26 @@ class AverageMeter:
 
     @property
     def median(self):
-        d = np.array(list(self._deque))
+        d = np.array([_to_host_scalar(v) for v in self._deque])
         return np.median(d)
 
     @property
     def avg(self):
         # if deque is empty, nan will be returned.
-        d = np.array(list(self._deque))
+        d = np.array([_to_host_scalar(v) for v in self._deque])
         return d.mean()
 
     @property
     def global_avg(self):
-        return self._total / max(self._count, 1e-5)
+        return _to_host_scalar(self._total) / max(self._count, 1e-5)
 
     @property
     def latest(self):
-        return self._deque[-1] if len(self._deque) > 0 else None
+        return _to_host_scalar(self._deque[-1]) if len(self._deque) > 0 else None
 
     @property
     def total(self):
-        return self._total
+        return _to_host_scalar(self._total)
 
     def reset(self):
         self._deque.clear()
@@ -138,8 +146,6 @@ class MeterBuffer(defaultdict):
         for k, v in values.items():
             if isinstance(v, torch.Tensor):
                 v = v.detach()
-                if v.numel() == 1:
-                    v = v.item()
             self[k].update(v)
 
     def clear_meters(self):

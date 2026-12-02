@@ -92,7 +92,7 @@ def make_parser():
     return parser
 
 
-@logger.catch
+@logger.catch(reraise=True)
 def main():
     args = make_parser().parse_args()
     logger.info("args value: {}".format(args))

@@ -67,7 +67,7 @@ def create_yolox_model(name: str, pretrained: bool = True, num_classes: int = 80
             weights_url = _CKPT_FULL_PATH[name]
             url_kwargs = {"map_location": "cpu"}
             if "weights_only" in inspect.signature(load_state_dict_from_url).parameters:
-                url_kwargs["weights_only"] = False
+                url_kwargs["weights_only"] = True
             ckpt = load_state_dict_from_url(weights_url, **url_kwargs)
             if "model" in ckpt:
                 ckpt = ckpt["model"]

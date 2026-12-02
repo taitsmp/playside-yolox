@@ -2,9 +2,11 @@
 # -*- coding:utf-8 -*-
 """Comprehensive test suite for playside-yolox modernization."""
 
+import hashlib
 import json
 import os
 import sys
+import tempfile
 import urllib.request
 from copy import deepcopy
 from pathlib import Path
@@ -211,15 +213,51 @@ def test_state_dict_keys_identical_with_grad_checkpoint(variant):
     model_off.load_state_dict(sd_on, strict=True)
 
 
+_OFFICIAL_YOLOX_S_URL = (
+    "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.pth"
+)
+_OFFICIAL_YOLOX_S_SHA256 = (
+    "f55ded7181e1b0c13285c56e7790b8f0e8f8db590fe4edb37f0b7f345c913a30"
+)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def test_official_megvii_yolox_s_strict_load():
-    ckpt_path = Path("/tmp/yolox_s.pth")
+    cache_dir = Path.home() / ".cache" / "playside-yolox-tests"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_path = cache_dir / "yolox_s.pth"
+
+    if ckpt_path.exists() and _sha256_file(ckpt_path) != _OFFICIAL_YOLOX_S_SHA256:
+        ckpt_path.unlink()
+
     if not ckpt_path.exists():
-        url = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.pth"
+        fd, tmp_name = tempfile.mkstemp(prefix="yolox_s_", suffix=".part", dir=str(cache_dir))
+        os.close(fd)
+        tmp_path = Path(tmp_name)
         try:
-            urllib.request.urlretrieve(url, str(ckpt_path))
+            urllib.request.urlretrieve(_OFFICIAL_YOLOX_S_URL, str(tmp_path))
+            digest = _sha256_file(tmp_path)
+            assert digest == _OFFICIAL_YOLOX_S_SHA256, (
+                f"Downloaded yolox_s.pth SHA-256 mismatch: {digest}"
+            )
+            os.replace(tmp_path, ckpt_path)
+        except AssertionError:
+            tmp_path.unlink(missing_ok=True)
+            raise
         except Exception as exc:
+            tmp_path.unlink(missing_ok=True)
             pytest.skip(f"Offline or unable to download official yolox_s.pth: {exc}")
 
+    assert _sha256_file(ckpt_path) == _OFFICIAL_YOLOX_S_SHA256
+
+    # Must load safely with weights_only=True default!
     ckpt = torch_load(str(ckpt_path), map_location="cpu")
     state_dict = ckpt["model"] if "model" in ckpt else ckpt
 
@@ -241,6 +279,39 @@ def test_official_megvii_yolox_s_strict_load():
     assert out_raw.shape == (1, expected_anchors, 85)
     assert torch.isfinite(out_decoded).all()
     assert torch.isfinite(out_raw).all()
+
+
+def test_decode_outputs_honors_explicit_dtype():
+    exp = get_exp(exp_name="yolox-nano")
+    exp.num_classes = 2
+    model = exp.get_model().cpu().eval()
+    model.head.decode_in_inference = False
+
+    with torch.no_grad():
+        raw_fp32 = model(torch.zeros(1, 3, 128, 128, dtype=torch.float32))
+        raw_fp16 = raw_fp32.half()
+        dec_as_fp32 = model.head.decode_outputs(raw_fp16, dtype=torch.float32)
+        dec_as_str = model.head.decode_outputs(raw_fp16, dtype="torch.FloatTensor")
+        dec_default = model.head.decode_outputs(raw_fp16)
+
+    assert dec_as_fp32.dtype == torch.float32
+    assert dec_as_str.dtype == torch.float32
+    assert dec_default.dtype == torch.float16
+
+
+def test_meter_buffer_defers_tensor_conversion():
+    from yolox.utils import MeterBuffer
+
+    meter = MeterBuffer(window_size=4)
+    t1 = torch.tensor(2.0, dtype=torch.bfloat16)
+    t2 = torch.tensor(4.0, dtype=torch.bfloat16)
+    meter.update(loss=t1)
+    meter.update(loss=t2)
+    # Stored detached tensors until read
+    assert isinstance(meter["loss"]._deque[-1], torch.Tensor)
+    assert pytest.approx(meter["loss"].latest, rel=1e-3) == 4.0
+    assert pytest.approx(meter["loss"].avg, rel=1e-3) == 3.0
+    assert pytest.approx(meter["loss"].global_avg, rel=1e-3) == 3.0
 
 
 # ---------------------------------------------------------------------------
@@ -642,20 +713,6 @@ def test_coreml_export_and_numerical_parity(tmp_path):
     # Original model must NOT have been mutated by export_coreml
     assert model.head.decode_in_inference is True
 
-    rng = np.random.default_rng(11)
-    sample_bgr = rng.uniform(0.0, 255.0, size=(1, 3, 128, 192)).astype(np.float32)
-
-    ref_model = deepcopy(model).eval()
-    ref_model.head.decode_in_inference = False
-    with torch.no_grad():
-        pt_raw = ref_model(torch.from_numpy(sample_bgr)).numpy()
-
-    cm_raw = ml_raw.predict({"images": sample_bgr})["output"]
-    assert cm_raw.shape == pt_raw.shape
-    assert np.isfinite(cm_raw).all()
-    max_diff_fp16 = float(np.max(np.abs(cm_raw - pt_raw)))
-    assert max_diff_fp16 < 5e-2, f"CoreML FP16 raw parity diff too high: {max_diff_fp16}"
-
     # 2) Decoded output with baked [0,1] RGB -> [0,255] BGR preprocessing in FP32
     pkg_dec = tmp_path / "yolox_nano_dec_rgb.mlpackage"
     ml_dec = export_coreml(
@@ -676,12 +733,29 @@ def test_coreml_export_and_numerical_parity(tmp_path):
     assert meta_dec["input_range"] == "[0, 1]"
     assert meta_dec["swap_rb"] == "True"
 
-    sample_rgb_01 = rng.uniform(0.0, 1.0, size=(1, 3, 128, 128)).astype(np.float32)
-    sample_bgr_255 = sample_rgb_01[:, [2, 1, 0], :, :] * 255.0
-    with torch.no_grad():
-        pt_dec = model(torch.from_numpy(sample_bgr_255)).numpy()
-    cm_dec = ml_dec.predict({"images": sample_rgb_01})["output"]
-    assert cm_dec.shape == pt_dec.shape
-    max_diff_fp32 = float(np.max(np.abs(cm_dec - pt_dec)))
-    assert max_diff_fp32 < 1e-3, f"CoreML FP32 decoded parity diff too high: {max_diff_fp32}"
+    # Numerical prediction requires the macOS CoreML runtime; conversion/metadata run cross-platform
+    if sys.platform == "darwin":
+        rng = np.random.default_rng(11)
+        sample_bgr = rng.uniform(0.0, 255.0, size=(1, 3, 128, 192)).astype(np.float32)
+
+        ref_model = deepcopy(model).eval()
+        ref_model.head.decode_in_inference = False
+        with torch.no_grad():
+            pt_raw = ref_model(torch.from_numpy(sample_bgr)).numpy()
+
+        cm_raw = ml_raw.predict({"images": sample_bgr})["output"]
+        assert cm_raw.shape == pt_raw.shape
+        assert np.isfinite(cm_raw).all()
+        max_diff_fp16 = float(np.max(np.abs(cm_raw - pt_raw)))
+        assert max_diff_fp16 < 5e-2, f"CoreML FP16 raw parity diff too high: {max_diff_fp16}"
+
+        sample_rgb_01 = rng.uniform(0.0, 1.0, size=(1, 3, 128, 128)).astype(np.float32)
+        sample_bgr_255 = sample_rgb_01[:, [2, 1, 0], :, :] * 255.0
+        with torch.no_grad():
+            pt_dec = model(torch.from_numpy(sample_bgr_255)).numpy()
+        cm_dec = ml_dec.predict({"images": sample_rgb_01})["output"]
+        assert cm_dec.shape == pt_dec.shape
+        max_diff_fp32 = float(np.max(np.abs(cm_dec - pt_dec)))
+        assert max_diff_fp32 < 1e-3, f"CoreML FP32 decoded parity diff too high: {max_diff_fp32}"
+
     assert ct.__version__  # sanity check coremltools imported

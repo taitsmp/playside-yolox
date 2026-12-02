@@ -36,10 +36,14 @@ def meshgrid(*tensors):
         return torch.meshgrid(*tensors)
 
 
-def torch_load(f, map_location=None, **kwargs):
-    """PyTorch 2.6+ safe wrapper for dict checkpoints (weights_only=False by default)."""
-    if _TORCH_LOAD_SUPPORTS_WEIGHTS_ONLY and "weights_only" not in kwargs:
-        kwargs["weights_only"] = False
+def torch_load(f, map_location=None, weights_only=True, **kwargs):
+    """PyTorch 2.x checkpoint loader defaulting to ``weights_only=True``.
+
+    Pass ``weights_only=False`` explicitly only when loading a trusted legacy
+    checkpoint that contains non-tensor Python/NumPy objects.
+    """
+    if _TORCH_LOAD_SUPPORTS_WEIGHTS_ONLY:
+        kwargs["weights_only"] = weights_only
     return torch.load(f, map_location=map_location, **kwargs)
 
 
