@@ -340,17 +340,46 @@ def test_decode_outputs_honors_explicit_dtype():
     with torch.no_grad():
         raw_fp32 = model(torch.zeros(1, 3, 128, 128, dtype=torch.float32))
         raw_fp16 = raw_fp32.half()
-        # fp16 -> fp32 (both torch.dtype and legacy string)
+        # fp16 -> fp32 (torch.dtype, legacy string, and legacy tensor class)
         dec_as_fp32 = model.head.decode_outputs(raw_fp16, dtype=torch.float32)
         dec_as_str = model.head.decode_outputs(raw_fp16, dtype="torch.FloatTensor")
-        # fp32 -> fp16
+        dec_as_cls = model.head.decode_outputs(raw_fp16, dtype=torch.FloatTensor)
+        # fp32 -> fp16 (torch.dtype and legacy tensor class)
         dec_as_fp16 = model.head.decode_outputs(raw_fp32, dtype=torch.float16)
+        dec_as_half_cls = model.head.decode_outputs(raw_fp32, dtype=torch.HalfTensor)
         dec_default = model.head.decode_outputs(raw_fp16)
 
     assert dec_as_fp32.dtype == torch.float32
     assert dec_as_str.dtype == torch.float32
+    assert dec_as_cls.dtype == torch.float32
     assert dec_as_fp16.dtype == torch.float16
+    assert dec_as_half_cls.dtype == torch.float16
     assert dec_default.dtype == torch.float16
+
+
+def test_bf16_training_keeps_anchor_grids_in_fp32():
+    """Wide inputs (>=1024px) must keep head grids in fp32 under bf16 autocast."""
+    exp = get_exp(exp_name="yolox-nano")
+    exp.num_classes = 2
+    model = exp.get_model().cpu().train()
+    x = torch.randn(1, 3, 128, 1056, dtype=torch.float32)
+    targets = torch.zeros(1, 3, 5, dtype=torch.float32)
+    targets[0, 0] = torch.tensor([0.0, 1036.0, 64.0, 24.0, 24.0])
+    with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        out = model(x, targets)
+    assert out["total_loss"].dtype == torch.float32
+    assert torch.isfinite(out["total_loss"])
+    assert model.head.grids[0].dtype == torch.float32
+
+
+def test_mlflow_logger_does_not_require_packaging_at_import(monkeypatch):
+    import importlib
+    import yolox.utils.mlflow_logger as mlf
+
+    monkeypatch.setitem(sys.modules, "packaging", None)
+    monkeypatch.setitem(sys.modules, "packaging.version", None)
+    reloaded = importlib.reload(mlf)
+    assert hasattr(reloaded, "MlflowLogger")
 
 
 def test_meter_buffer_defers_tensor_conversion():

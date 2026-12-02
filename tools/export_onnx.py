@@ -59,10 +59,17 @@ def make_parser():
     return parser
 
 
-@logger.catch
+@logger.catch(reraise=True)
 def main():
     args = make_parser().parse_args()
     logger.info("args value: {}".format(args))
+    try:
+        import onnx  # noqa: F401
+    except ImportError as exc:
+        raise ImportError(
+            "onnx is required for ONNX export. "
+            "Install with `pip install 'playside-yolox[onnx]'`."
+        ) from exc
     exp = get_exp(args.exp_file, args.name)
     exp.merge(args.opts)
 

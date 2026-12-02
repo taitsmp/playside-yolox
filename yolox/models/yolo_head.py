@@ -162,14 +162,20 @@ class YOLOXHead(nn.Module):
 
             if self.training:
                 output = torch.cat([reg_output, obj_output, cls_output], 1)
+                # Keep grid/stride/box decoding in fp32 under bf16 to avoid 7-bit mantissa
+                # anchor-center rounding on wide inputs (e.g. >=1024px).
+                use_fp32_head = xin[0].dtype == torch.bfloat16
+                head_dtype = torch.float32 if use_fp32_head else xin[0].dtype
+                if use_fp32_head:
+                    output = output.float()
                 output, grid = self.get_output_and_grid(
-                    output, k, stride_this_level, xin[0].type()
+                    output, k, stride_this_level, head_dtype
                 )
                 x_shifts.append(grid[:, :, 0])
                 y_shifts.append(grid[:, :, 1])
                 expanded_strides.append(
                     torch.zeros(
-                        1, grid.shape[1], device=xin[0].device, dtype=xin[0].dtype
+                        1, grid.shape[1], device=xin[0].device, dtype=head_dtype
                     ).fill_(stride_this_level)
                 )
                 if self.use_l1:
@@ -181,6 +187,8 @@ class YOLOXHead(nn.Module):
                     reg_output = reg_output.permute(0, 1, 3, 4, 2).reshape(
                         batch_size, -1, 4
                     )
+                    if use_fp32_head:
+                        reg_output = reg_output.float()
                     origin_preds.append(reg_output.clone())
 
             else:
@@ -191,6 +199,9 @@ class YOLOXHead(nn.Module):
             outputs.append(output)
 
         if self.training:
+            loss_dtype = (
+                torch.float32 if xin[0].dtype == torch.bfloat16 else xin[0].dtype
+            )
             return self.get_losses(
                 imgs,
                 x_shifts,
@@ -199,7 +210,7 @@ class YOLOXHead(nn.Module):
                 labels,
                 torch.cat(outputs, 1),
                 origin_preds,
-                dtype=xin[0].dtype,
+                dtype=loss_dtype,
             )
         else:
             self.hw = [x.shape[-2:] for x in outputs]
@@ -218,15 +229,19 @@ class YOLOXHead(nn.Module):
             return fallback
         if isinstance(dtype, torch.dtype):
             return dtype
+        name = None
         if isinstance(dtype, str):
-            lower = dtype.lower()
-            if "bfloat16" in lower:
+            name = dtype.lower()
+        elif isinstance(dtype, type) and hasattr(dtype, "__name__"):
+            name = dtype.__name__.lower()
+        if name is not None:
+            if "bfloat16" in name:
                 return torch.bfloat16
-            if "half" in lower or "float16" in lower:
+            if "half" in name or "float16" in name:
                 return torch.float16
-            if "double" in lower or "float64" in lower:
+            if "double" in name or "float64" in name:
                 return torch.float64
-            if "float" in lower:
+            if "float" in name:
                 return torch.float32
         return fallback
 
